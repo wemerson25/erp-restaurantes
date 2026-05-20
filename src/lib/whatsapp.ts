@@ -5,6 +5,36 @@ function formatPhone(raw: string): string {
   return digits;
 }
 
+async function sendViaZApi(
+  number: string,
+  text: string,
+): Promise<{ ok: boolean; error?: string }> {
+  const instanceId  = process.env.ZAPI_INSTANCE_ID;
+  const token       = process.env.ZAPI_TOKEN;
+  const clientToken = process.env.ZAPI_CLIENT_TOKEN;
+
+  if (!instanceId || !token) return { ok: false, error: "ZAPI_INSTANCE_ID / ZAPI_TOKEN não configurados" };
+
+  const url = `https://api.z-api.io/instances/${instanceId}/token/${token}/send-text`;
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  if (clientToken) headers["Client-Token"] = clientToken;
+
+  try {
+    console.log("[WhatsApp/z-api] POST", url, number);
+    const res = await fetch(url, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ phone: number, message: text }),
+    });
+    const raw = await res.text();
+    console.log("[WhatsApp/z-api] response", res.status, raw.slice(0, 400));
+    if (!res.ok) return { ok: false, error: `HTTP ${res.status}: ${raw.slice(0, 200)}` };
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : "Erro de rede" };
+  }
+}
+
 async function sendViaN8n(
   number: string,
   text: string,
@@ -84,7 +114,14 @@ export async function sendWhatsAppText(
   const number = formatPhone(to);
   if (number.length < 12) return { ok: false, error: `Número inválido: ${to}` };
 
-  // Usa n8n/Pluglead se configurado, caso contrário Evolution API
+  // Prioridade: Z-API → n8n → Evolution API
+  if (process.env.ZAPI_INSTANCE_ID && process.env.ZAPI_TOKEN) {
+    const r = await sendViaZApi(number, text);
+    if (r.ok) console.log("[WhatsApp/z-api] enviado com sucesso");
+    else console.error("[WhatsApp/z-api] falha:", r.error);
+    return r;
+  }
+
   if (process.env.N8N_WEBHOOK_URL) {
     const r = await sendViaN8n(number, text);
     if (r.ok) console.log("[WhatsApp/n8n] enviado com sucesso");
