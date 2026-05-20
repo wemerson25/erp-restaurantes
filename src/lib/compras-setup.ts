@@ -65,8 +65,12 @@ export async function ensureComprasTables() {
     )
   `);
 
-  // Extend ProdutoEstoque with columns from estoque-semanal workflow
+  // Extend existing tables with new columns
   const extraCols = [
+    `ALTER TABLE "RequisicaoCompra" ADD COLUMN "responsavelId" TEXT`,
+    `ALTER TABLE "RequisicaoCompra" ADD COLUMN "responsavelNome" TEXT`,
+    `ALTER TABLE "RequisicaoServico" ADD COLUMN "responsavelId" TEXT`,
+    `ALTER TABLE "RequisicaoServico" ADD COLUMN "responsavelNome" TEXT`,
     `ALTER TABLE "ProdutoEstoque" ADD COLUMN "metaSemanal" REAL NOT NULL DEFAULT 0`,
     `ALTER TABLE "ProdutoEstoque" ADD COLUMN "qtdPorPacote" REAL NOT NULL DEFAULT 1`,
     `ALTER TABLE "ProdutoEstoque" ADD COLUMN "ilimitado" INTEGER NOT NULL DEFAULT 0`,
@@ -108,6 +112,33 @@ export async function ensureComprasTables() {
       "contagemFim"    REAL NOT NULL DEFAULT 0,
       "createdAt"      DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
       UNIQUE("produtoId","semanaRef","restaurante")
+    )
+  `);
+
+  await prisma.$executeRawUnsafe(`
+    CREATE TABLE IF NOT EXISTS "Responsavel" (
+      "id"        TEXT PRIMARY KEY,
+      "nome"      TEXT NOT NULL,
+      "telefone"  TEXT NOT NULL DEFAULT '',
+      "cargo"     TEXT,
+      "ativo"     INTEGER NOT NULL DEFAULT 1,
+      "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )
+  `);
+
+  await prisma.$executeRawUnsafe(`
+    CREATE TABLE IF NOT EXISTS "Tarefa" (
+      "id"              TEXT PRIMARY KEY,
+      "titulo"          TEXT NOT NULL,
+      "descricao"       TEXT NOT NULL DEFAULT '',
+      "status"          TEXT NOT NULL DEFAULT 'PENDENTE',
+      "prioridade"      TEXT NOT NULL DEFAULT 'MEDIA',
+      "responsavelId"   TEXT,
+      "responsavelNome" TEXT,
+      "categoria"       TEXT,
+      "prazo"           TEXT,
+      "createdAt"       DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      "updatedAt"       DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
     )
   `);
 
