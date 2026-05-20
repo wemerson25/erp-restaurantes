@@ -1,8 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { ensureComprasTables } from "@/lib/compras-setup";
 import { sendWhatsAppText } from "@/lib/whatsapp";
 
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  await ensureComprasTables();
   const { id } = await params;
   const body = await req.json();
   const { status, observacoes, responsavelId, responsavelNome } = body;
@@ -23,19 +25,21 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     `UPDATE "RequisicaoCompra" SET ${updates.join(",")} WHERE id=?`, ...values,
   );
 
-  if (responsavelId) {
-    const [resp, req_] = await Promise.all([
-      prisma.$queryRawUnsafe<{ telefone: string; nome: string }[]>(
-        `SELECT telefone, nome FROM "Responsavel" WHERE id=?`, responsavelId,
+  if (responsavelId && responsavelNome) {
+    const [respRows, reqRows] = await Promise.all([
+      prisma.$queryRawUnsafe<{ telefone: string }[]>(
+        `SELECT telefone FROM "Responsavel" WHERE id=? AND ativo=1`, responsavelId,
       ),
       prisma.$queryRawUnsafe<{ titulo: string; urgencia: string }[]>(
         `SELECT titulo, urgencia FROM "RequisicaoCompra" WHERE id=?`, id,
       ),
     ]);
-    if (resp[0]?.telefone && req_[0]) {
+    const telefone = respRows[0]?.telefone;
+    const req_ = reqRows[0];
+    if (telefone && req_) {
       await sendWhatsAppText(
-        resp[0].telefone,
-        `Olá ${resp[0].nome}! 👋\n\nVocê foi atribuído como responsável pela requisição de compra:\n*${req_[0].titulo}*\n\nUrgência: ${req_[0].urgencia}\n\nAcesse o sistema para acompanhar.`,
+        telefone,
+        `Olá ${responsavelNome}! 👋\n\nVocê foi atribuído como responsável pela requisição de compra:\n*${req_.titulo}*\n\nUrgência: ${req_.urgencia}\n\nAcesse o sistema para acompanhar.`,
       );
     }
   }

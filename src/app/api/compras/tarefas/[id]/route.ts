@@ -1,8 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { ensureComprasTables } from "@/lib/compras-setup";
 import { sendWhatsAppText } from "@/lib/whatsapp";
 
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  await ensureComprasTables();
   const { id } = await params;
   const body = await req.json();
   const { status, responsavelId, responsavelNome, titulo, descricao, prioridade, prazo, categoria } = body;
@@ -25,15 +27,21 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   values.push(id);
   await prisma.$executeRawUnsafe(`UPDATE "Tarefa" SET ${updates.join(",")} WHERE id=?`, ...values);
 
-  if (responsavelId) {
-    const rows = await prisma.$queryRawUnsafe<{ telefone: string; nome: string; titulo: string }[]>(
-      `SELECT r.telefone, r.nome, t.titulo FROM "Responsavel" r, "Tarefa" t WHERE r.id=? AND t.id=?`,
-      responsavelId, id,
-    );
-    if (rows[0]?.telefone) {
+  if (responsavelId && responsavelNome) {
+    const [respRows, tarefaRows] = await Promise.all([
+      prisma.$queryRawUnsafe<{ telefone: string }[]>(
+        `SELECT telefone FROM "Responsavel" WHERE id=? AND ativo=1`, responsavelId,
+      ),
+      prisma.$queryRawUnsafe<{ titulo: string }[]>(
+        `SELECT titulo FROM "Tarefa" WHERE id=?`, id,
+      ),
+    ]);
+    const telefone = respRows[0]?.telefone;
+    const tituloItem = tarefaRows[0]?.titulo;
+    if (telefone && tituloItem) {
       await sendWhatsAppText(
-        rows[0].telefone,
-        `Olá ${rows[0].nome}! 👋\n\nVocê foi atribuído como responsável pela tarefa:\n*${rows[0].titulo}*\n\nAcesse o sistema para acompanhar.`,
+        telefone,
+        `Olá ${responsavelNome}! 👋\n\nVocê foi atribuído como responsável pela tarefa:\n*${tituloItem}*\n\nAcesse o sistema para acompanhar.`,
       );
     }
   }
@@ -44,7 +52,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
 export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   await prisma.$executeRawUnsafe(
-    `UPDATE "Tarefa" SET status='CANCELADA',"updatedAt"=CURRENT_TIMESTAMP WHERE id=?`, id
+    `UPDATE "Tarefa" SET status='CANCELADA',"updatedAt"=CURRENT_TIMESTAMP WHERE id=?`, id,
   );
   return NextResponse.json({ ok: true });
 }
