@@ -1,0 +1,8 @@
+{
+  "crons": [
+    {
+      "path": "/api/compras/notificar-pendentes",
+      "schedule": "0 12 * * *"
+    }
+  ]
+}

@@ -69,8 +69,11 @@ export async function ensureComprasTables() {
   const extraCols = [
     `ALTER TABLE "RequisicaoCompra" ADD COLUMN "responsavelId" TEXT`,
     `ALTER TABLE "RequisicaoCompra" ADD COLUMN "responsavelNome" TEXT`,
+    `ALTER TABLE "RequisicaoCompra" ADD COLUMN "ultimaNotificacao" DATETIME`,
     `ALTER TABLE "RequisicaoServico" ADD COLUMN "responsavelId" TEXT`,
     `ALTER TABLE "RequisicaoServico" ADD COLUMN "responsavelNome" TEXT`,
+    `ALTER TABLE "RequisicaoServico" ADD COLUMN "ultimaNotificacao" DATETIME`,
+    `ALTER TABLE "Tarefa" ADD COLUMN "ultimaNotificacao" DATETIME`,
     `ALTER TABLE "ProdutoEstoque" ADD COLUMN "metaSemanal" REAL NOT NULL DEFAULT 0`,
     `ALTER TABLE "ProdutoEstoque" ADD COLUMN "qtdPorPacote" REAL NOT NULL DEFAULT 1`,
     `ALTER TABLE "ProdutoEstoque" ADD COLUMN "ilimitado" INTEGER NOT NULL DEFAULT 0`,

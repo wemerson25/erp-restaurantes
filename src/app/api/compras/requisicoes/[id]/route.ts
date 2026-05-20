@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { ensureComprasTables } from "@/lib/compras-setup";
 import { sendWhatsAppText } from "@/lib/whatsapp";
+import { buildWhatsappMsg } from "@/lib/whatsapp-templates";
 
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   await ensureComprasTables();
@@ -30,17 +31,26 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       prisma.$queryRawUnsafe<{ telefone: string }[]>(
         `SELECT telefone FROM "Responsavel" WHERE id=? AND ativo=1`, responsavelId,
       ),
-      prisma.$queryRawUnsafe<{ titulo: string; urgencia: string }[]>(
-        `SELECT titulo, urgencia FROM "RequisicaoCompra" WHERE id=?`, id,
+      prisma.$queryRawUnsafe<{ titulo: string; urgencia: string; createdAt: string; updatedAt: string }[]>(
+        `SELECT titulo, urgencia, createdAt, updatedAt FROM "RequisicaoCompra" WHERE id=?`, id,
       ),
     ]);
     const telefone = respRows[0]?.telefone;
     const req_ = reqRows[0];
     if (telefone && req_) {
-      await sendWhatsAppText(
+      const r = await sendWhatsAppText(
         telefone,
-        `Olá ${responsavelNome}! 👋\n\nVocê foi atribuído como responsável pela requisição de compra:\n*${req_.titulo}*\n\nUrgência: ${req_.urgencia}\n\nAcesse o sistema para acompanhar.`,
+        buildWhatsappMsg({
+          nome: responsavelNome, titulo: req_.titulo,
+          urgencia: req_.urgencia, tipo: "compra",
+          createdAt: req_.createdAt, updatedAt: req_.updatedAt,
+        }),
       );
+      if (r.ok) {
+        await prisma.$executeRawUnsafe(
+          `UPDATE "RequisicaoCompra" SET ultimaNotificacao=CURRENT_TIMESTAMP WHERE id=?`, id,
+        );
+      }
     }
   }
 
