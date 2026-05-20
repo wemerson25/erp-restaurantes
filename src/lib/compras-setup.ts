@@ -130,6 +130,21 @@ export async function ensureComprasTables() {
   `);
 
   await prisma.$executeRawUnsafe(`
+    CREATE TABLE IF NOT EXISTS "PedidoContagem" (
+      "id"              TEXT PRIMARY KEY,
+      "semanaRef"       TEXT NOT NULL,
+      "restaurante"     TEXT NOT NULL DEFAULT '',
+      "setor"           TEXT NOT NULL DEFAULT 'Geral',
+      "responsavelId"   TEXT,
+      "responsavelNome" TEXT,
+      "status"          TEXT NOT NULL DEFAULT 'PENDENTE',
+      "createdAt"       DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      "updatedAt"       DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE("semanaRef","restaurante","setor")
+    )
+  `);
+
+  await prisma.$executeRawUnsafe(`
     CREATE TABLE IF NOT EXISTS "Tarefa" (
       "id"              TEXT PRIMARY KEY,
       "titulo"          TEXT NOT NULL,

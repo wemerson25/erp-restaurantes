@@ -17,33 +17,51 @@ type ContagemMap = Record<string, ContagemEntry>;
 
 function ContagemPublica() {
   const params = useSearchParams();
-  const restaurante = params.get("restaurante") ?? "";
-  const setor       = params.get("setor")       ?? "";
-  const semana      = params.get("semana")      ?? getSemanaRef();
+  const restaurante  = params.get("restaurante") ?? "";
+  const setorUrl     = params.get("setor")       ?? "";
+  const semana       = params.get("semana")       ?? getSemanaRef();
 
-  const [nameChecked, setNameChecked]   = useState(false);
-  const [responsavel, setResponsavel]   = useState("");
-  const [nomeInput, setNomeInput]       = useState("");
+  const [nameChecked, setNameChecked]       = useState(false);
+  const [responsavel, setResponsavel]       = useState("");
+  const [nomeInput, setNomeInput]           = useState("");
+  const [setorSelecionado, setSetorSelecionado] = useState("");
+  const [setoresDisponiveis, setSetoresDisponiveis] = useState<string[]>([]);
+  const [loadingSetores, setLoadingSetores] = useState(false);
 
-  const [produtos, setProdutos]         = useState<Produto[]>([]);
-  const [contagens, setContagens]       = useState<ContagemMap>({});
-  const [loading, setLoading]           = useState(false);
+  const setor = setorUrl || setorSelecionado;
+
+  const [produtos, setProdutos]           = useState<Produto[]>([]);
+  const [contagens, setContagens]         = useState<ContagemMap>({});
+  const [loading, setLoading]             = useState(false);
   const [collapsedCats, setCollapsedCats] = useState<Set<string>>(new Set());
   const debounce = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
   const contagensRef = useRef<ContagemMap>({});
 
-  // Keep ref in sync so debounce timers read fresh values
   useEffect(() => { contagensRef.current = contagens; }, [contagens]);
 
-  // Check localStorage on mount
   useEffect(() => {
     const saved = localStorage.getItem("contagem_responsavel");
     if (saved) setResponsavel(saved);
     setNameChecked(true);
   }, []);
 
+  // Fetch available setores when name is confirmed and no setor in URL
+  useEffect(() => {
+    if (!responsavel || setorUrl || !restaurante) return;
+    setLoadingSetores(true);
+    fetch("/api/compras/estoque")
+      .then((r) => r.json())
+      .then((d: Produto[]) => {
+        const prods = Array.isArray(d) ? d.filter((p) => p.restaurante === restaurante) : [];
+        const setores = [...new Set(prods.map((p) => p.setor).filter((s) => s && s !== "Geral"))].sort();
+        setSetoresDisponiveis(setores);
+        if (setores.length === 1) setSetorSelecionado(setores[0]);
+      })
+      .finally(() => setLoadingSetores(false));
+  }, [responsavel, setorUrl, restaurante]);
+
   const load = useCallback(async () => {
-    if (!responsavel) return;
+    if (!responsavel || !setor) return;
     setLoading(true);
     const [prodRes, contRes] = await Promise.all([
       fetch("/api/compras/estoque").then((r) => r.json()),
@@ -52,7 +70,7 @@ function ContagemPublica() {
 
     let prods: Produto[] = Array.isArray(prodRes) ? prodRes : [];
     if (restaurante) prods = prods.filter((p) => p.restaurante === restaurante);
-    if (setor) prods = prods.filter((p) => p.setor === setor);
+    prods = prods.filter((p) => p.setor === setor);
 
     const map: ContagemMap = {};
     if (Array.isArray(contRes)) {
@@ -64,7 +82,7 @@ function ContagemPublica() {
     setProdutos(prods);
     setContagens(map);
     setLoading(false);
-  }, [responsavel, restaurante, setor, semana]);
+  }, [responsavel, setor, restaurante, semana]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -112,11 +130,57 @@ function ContagemPublica() {
   const categorias = [...new Set(produtos.map((p) => p.categoria))].sort();
   const totalContados = produtos.filter((p) => p.id in contagens).length;
 
-  // Still loading localStorage
   if (!nameChecked) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-gray-50">
         <Loader2 size={28} className="animate-spin text-blue-600" />
+      </div>
+    );
+  }
+
+  // Setor selection screen (after name, when restaurante is set but setor not in URL)
+  if (responsavel && !setor && restaurante) {
+    return (
+      <div className="min-h-screen bg-gray-50 flex flex-col">
+        <div className="px-4 py-5 text-white" style={{ background: "linear-gradient(135deg, #1e40af 0%, #1e3a8a 60%, #0f172a 100%)" }}>
+          <div className="max-w-lg mx-auto">
+            <Image src="/logo-ykedin-transparent.png" alt="Grupo Ykedin" width={100} height={36} className="object-contain" style={{ filter: "brightness(0) invert(1)" }} />
+          </div>
+        </div>
+        <div className="flex-1 flex items-center justify-center p-6">
+          <div className="bg-white rounded-2xl shadow-sm border border-gray-100 w-full max-w-sm p-8">
+            <div className="text-center mb-8">
+              <div className="w-16 h-16 bg-blue-50 rounded-full flex items-center justify-center mx-auto mb-4">
+                <Package size={28} className="text-blue-600" />
+              </div>
+              <h1 className="text-xl font-bold text-gray-900 mb-1">Qual é o seu setor?</h1>
+              <p className="text-sm text-gray-500">Olá, {responsavel}! Selecione o setor que você vai contar.</p>
+            </div>
+            {loadingSetores ? (
+              <div className="flex justify-center py-4"><Loader2 size={24} className="animate-spin text-blue-600" /></div>
+            ) : setoresDisponiveis.length === 0 ? (
+              <p className="text-sm text-gray-400 text-center py-4">Nenhum setor encontrado para esta unidade.</p>
+            ) : (
+              <div className="space-y-3">
+                {setoresDisponiveis.map((s) => (
+                  <button
+                    key={s}
+                    onClick={() => setSetorSelecionado(s)}
+                    className="w-full py-4 rounded-xl border-2 border-gray-200 text-gray-800 font-semibold text-base hover:border-blue-500 hover:bg-blue-50 active:bg-blue-100 transition-colors"
+                  >
+                    {s}
+                  </button>
+                ))}
+              </div>
+            )}
+            <button
+              onClick={() => { localStorage.removeItem("contagem_responsavel"); setResponsavel(""); setNomeInput(""); }}
+              className="w-full mt-4 text-xs text-gray-400 hover:text-gray-600 underline"
+            >
+              Trocar usuário
+            </button>
+          </div>
+        </div>
       </div>
     );
   }
@@ -198,12 +262,19 @@ function ContagemPublica() {
               className="object-contain"
               style={{ filter: "brightness(0) invert(1)" }}
             />
+            <div className="flex items-center gap-3">
+            {!setorUrl && setorSelecionado && (
+              <button onClick={() => setSetorSelecionado("")} className="text-blue-300 text-xs hover:text-white transition-colors underline">
+                Trocar setor
+              </button>
+            )}
             <button
               onClick={() => { localStorage.removeItem("contagem_responsavel"); setResponsavel(""); setNomeInput(""); }}
               className="text-blue-300 text-xs hover:text-white transition-colors underline"
             >
               Trocar usuário
             </button>
+          </div>
           </div>
           <h1 className="text-xl font-bold">Contagem de Estoque</h1>
           {(restaurante || setor) && (

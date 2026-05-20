@@ -408,37 +408,62 @@ function ContagemTab({
 
 // ─── Pedidos Tab ─────────────────────────────────────────────────────────────
 
-type PedidoItem = {
+type PedidoItemNew = {
   produto: Produto; contagem: number; deposito: number;
-  qtdPedido: number; unidadeExibida: string; trazerDeposito: number;
+  qtdPedido: number; unidadeExibida: string;
 };
+
+type SetorInfo = {
+  setor: string;
+  itens: PedidoItemNew[];
+  pedido: { id?: string; responsavelId?: string | null; responsavelNome?: string | null } | null;
+};
+
+type LojaGroup = { restaurante: string; setores: SetorInfo[] };
+type ResponsavelItem = { id: string; nome: string; telefone: string };
 
 function PedidosTab({
   semana, restaurante, onSemanaChange,
 }: {
   semana: string; restaurante: string; onSemanaChange: (s: string) => void;
 }) {
-  const [pedidos, setPedidos] = useState<PedidoItem[]>([]);
+  const [lojas, setLojas] = useState<LojaGroup[]>([]);
+  const [responsaveis, setResponsaveis] = useState<ResponsavelItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [selections, setSelections] = useState<Record<string, string>>({});
+  const [saving, setSaving] = useState<Record<string, boolean>>({});
+
+  const fetchLojas = useCallback(() => {
+    return fetch(`/api/compras/pedidos?semana=${semana}&restaurante=${encodeURIComponent(restaurante)}`)
+      .then((r) => r.json())
+      .then((d) => setLojas(Array.isArray(d) ? d : []));
+  }, [semana, restaurante]);
 
   useEffect(() => {
     setLoading(true);
-    fetch(`/api/compras/pedidos?semana=${semana}&restaurante=${encodeURIComponent(restaurante)}`)
-      .then((r) => r.json())
-      .then((d) => setPedidos(Array.isArray(d) ? d : []))
-      .finally(() => setLoading(false));
-  }, [semana, restaurante]);
+    Promise.all([
+      fetchLojas(),
+      fetch("/api/compras/responsaveis").then((r) => r.json()).then((d) => setResponsaveis(Array.isArray(d) ? d : [])),
+    ]).finally(() => setLoading(false));
+  }, [fetchLojas]);
 
-  const aOrdenar = pedidos.filter((p) => p.qtdPedido > 0);
-  const categorias = [...new Set(aOrdenar.map((p) => p.produto.categoria))].sort();
-
-  const copiarLista = () => {
-    const linhas = categorias.flatMap((cat) => {
-      const itens = aOrdenar.filter((p) => p.produto.categoria === cat);
-      return [`▸ ${cat}`, ...itens.map((p) => `  • ${p.produto.nome}: ${p.qtdPedido} ${p.unidadeExibida}`)];
+  const atribuir = async (loja: string, setor: string) => {
+    const key = `${loja}|${setor}`;
+    const responsavelId = selections[key];
+    if (!responsavelId) return;
+    const resp = responsaveis.find((r) => r.id === responsavelId);
+    if (!resp) return;
+    setSaving((p) => ({ ...p, [key]: true }));
+    await fetch("/api/compras/pedidos", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ semanaRef: semana, restaurante: loja, setor, responsavelId, responsavelNome: resp.nome }),
     });
-    navigator.clipboard.writeText(linhas.join("\n"));
+    await fetchLojas();
+    setSaving((p) => ({ ...p, [key]: false }));
   };
+
+  const totalItens = lojas.reduce((acc, l) => acc + l.setores.reduce((a, s) => a + s.itens.length, 0), 0);
 
   return (
     <div>
@@ -448,7 +473,7 @@ function PedidosTab({
         </button>
         <div className="text-center">
           <p className="font-semibold text-gray-900">{formatarSemana(semana)}</p>
-          <p className="text-xs text-gray-400">{aOrdenar.length} itens a pedir</p>
+          <p className="text-xs text-gray-400">{totalItens} itens a pedir</p>
         </div>
         <button onClick={() => onSemanaChange(navegarSemana(semana, 1))} disabled={semana >= getSemanaRef()} className="p-2 rounded-lg hover:bg-gray-100 transition-colors disabled:opacity-30">
           <ChevronRight size={18} />
@@ -457,48 +482,85 @@ function PedidosTab({
 
       {loading ? (
         <div className="flex items-center justify-center h-32 text-gray-400"><Loader2 size={20} className="animate-spin mr-2" /> Calculando...</div>
-      ) : aOrdenar.length === 0 ? (
+      ) : lojas.length === 0 ? (
         <div className="bg-white rounded-xl border border-gray-100 p-12 text-center">
           <Check size={40} className="mx-auto text-green-500 mb-3" />
           <p className="text-gray-600 font-medium">Estoque completo!</p>
           <p className="text-gray-400 text-sm mt-1">Nenhum item precisa ser pedido esta semana.</p>
         </div>
       ) : (
-        <div className="space-y-4">
-          {categorias.map((cat) => {
-            const itens = aOrdenar.filter((p) => p.produto.categoria === cat);
-            return (
-              <div key={cat} className="bg-white rounded-xl border border-gray-100 overflow-hidden">
-                <div className="px-4 py-2.5 bg-gray-50 border-b border-gray-100">
-                  <p className="text-xs font-bold text-gray-500 uppercase tracking-wide">{cat}</p>
-                </div>
-                <div className="divide-y divide-gray-50">
-                  {itens.map(({ produto, contagem, deposito, qtdPedido, unidadeExibida, trazerDeposito }) => (
-                    <div key={produto.id} className="px-4 py-3 flex items-center gap-3">
-                      <div className="flex-1 min-w-0">
-                        <p className="font-medium text-gray-900 text-sm">{produto.nome}</p>
-                        <p className="text-xs text-gray-400">
-                          Contagem: {contagem} · Depósito: {deposito} · Meta: {produto.metaSemanal} {produto.unidade}
-                          {trazerDeposito > 0 && <span className="text-blue-600"> · Trazer {trazerDeposito} do depósito</span>}
-                        </p>
+        <div className="space-y-6">
+          {lojas.map(({ restaurante: loja, setores }) => (
+            <div key={loja} className="bg-white rounded-xl border border-gray-100 overflow-hidden">
+              {/* Loja header */}
+              <div className="px-4 py-3 bg-amber-50 border-b border-amber-100 flex items-center gap-2">
+                <ShoppingCart size={15} className="text-amber-600" />
+                <p className="font-bold text-amber-800 text-sm uppercase tracking-wide">
+                  {loja || "Sem unidade"}
+                </p>
+              </div>
+
+              {/* Setores */}
+              <div className="divide-y divide-gray-100">
+                {setores.map(({ setor, itens, pedido }) => {
+                  const key = `${loja}|${setor}`;
+                  const isSaving = saving[key];
+                  const selectedId = selections[key] ?? pedido?.responsavelId ?? "";
+
+                  return (
+                    <div key={setor} className="p-4">
+                      {/* Setor header + responsável */}
+                      <div className="flex items-start justify-between gap-3 mb-3">
+                        <div>
+                          <p className="font-semibold text-gray-800 text-sm">{setor}</p>
+                          <p className="text-xs text-gray-400">{itens.length} {itens.length === 1 ? "item" : "itens"} a pedir</p>
+                        </div>
+                        {pedido?.responsavelNome && (
+                          <span className="flex items-center gap-1 text-xs bg-green-50 text-green-700 font-medium px-2.5 py-1 rounded-full border border-green-100 flex-shrink-0">
+                            <Check size={11} /> {pedido.responsavelNome}
+                          </span>
+                        )}
                       </div>
-                      <div className="text-right flex-shrink-0">
-                        <p className="text-xs text-gray-400">A pedir</p>
-                        <p className="text-lg font-bold text-red-600">{qtdPedido} <span className="text-sm font-normal text-gray-500">{unidadeExibida}</span></p>
+
+                      {/* Items list */}
+                      <div className="bg-gray-50 rounded-lg divide-y divide-gray-100 mb-3">
+                        {itens.map(({ produto, qtdPedido, unidadeExibida }) => (
+                          <div key={produto.id} className="px-3 py-2 flex items-center justify-between">
+                            <p className="text-sm text-gray-700">{produto.nome}</p>
+                            <p className="text-sm font-bold text-red-600 flex-shrink-0 ml-2">
+                              {qtdPedido} <span className="font-normal text-gray-500 text-xs">{unidadeExibida}</span>
+                            </p>
+                          </div>
+                        ))}
+                      </div>
+
+                      {/* Assign responsável */}
+                      <div className="flex items-center gap-2">
+                        <select
+                          className="flex-1 border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500 bg-white"
+                          value={selectedId}
+                          onChange={(e) => setSelections((p) => ({ ...p, [key]: e.target.value }))}
+                        >
+                          <option value="">Atribuir responsável...</option>
+                          {responsaveis.map((r) => (
+                            <option key={r.id} value={r.id}>{r.nome}</option>
+                          ))}
+                        </select>
+                        <button
+                          onClick={() => atribuir(loja, setor)}
+                          disabled={!selections[key] || isSaving}
+                          className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-amber-500 text-white text-sm font-medium hover:bg-amber-600 disabled:opacity-40 transition-colors flex-shrink-0"
+                        >
+                          {isSaving ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} />}
+                          {pedido?.responsavelId ? "Alterar" : "Atribuir"}
+                        </button>
                       </div>
                     </div>
-                  ))}
-                </div>
+                  );
+                })}
               </div>
-            );
-          })}
-
-          <button
-            onClick={copiarLista}
-            className="w-full py-3 rounded-xl border-2 border-dashed border-gray-300 text-gray-600 text-sm font-medium hover:border-amber-400 hover:text-amber-600 transition-colors"
-          >
-            Copiar lista de pedidos
-          </button>
+            </div>
+          ))}
         </div>
       )}
     </div>
