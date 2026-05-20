@@ -35,44 +35,48 @@ type MsgParams = {
 };
 
 export function buildWhatsappMsg(p: MsgParams): string {
-  const emoji  = TIPO_EMOJI[p.tipo] ?? "📋";
-  const urg    = URGENCIA_LABEL[p.urgencia] ?? p.urgencia;
+  const emoji = TIPO_EMOJI[p.tipo] ?? "📋";
+  const urg   = URGENCIA_LABEL[p.urgencia] ?? p.urgencia;
 
-  if (p.isReminder) {
-    return `🔔 *Lembrete!* Olá, ${p.nome}! 👋
+  const linhas = p.isReminder
+    ? [
+        `🔔 *Lembrete!* Olá, ${p.nome}! 👋`,
+        "",
+        "A seguinte tarefa ainda aguarda atualização:",
+        "",
+        `${emoji} *${p.titulo}*`,
+        "",
+        `⚠️ Urgência: ${urg}`,
+        "",
+        "Por favor, acesse o sistema para conferir os detalhes e atualizar o status conforme o andamento:",
+        "",
+        "• Pendente → Em andamento",
+        "• Em andamento → Concluído",
+        "",
+        "No sistema você também poderá visualizar observações, anexos e demais tarefas pendentes.",
+        "",
+        `📅 Criado em: ${formatDate(p.createdAt)}`,
+        `🔄 Última atualização: ${formatDate(p.updatedAt)}`,
+      ]
+    : [
+        `Olá, ${p.nome}! 👋`,
+        "",
+        "Você foi atribuído como responsável pela conclusão da seguinte tarefa:",
+        "",
+        `${emoji} *${p.titulo}*`,
+        "",
+        `⚠️ Urgência: ${urg}`,
+        "",
+        "Por favor, acesse o sistema para conferir os detalhes da tarefa e atualizar o status conforme o andamento:",
+        "",
+        "• Pendente → Em andamento",
+        "• Em andamento → Concluído",
+        "",
+        "No sistema você também poderá visualizar observações, anexos e demais tarefas pendentes.",
+        "",
+        `📅 Criado em: ${formatDate(p.createdAt)}`,
+        `🔄 Última atualização: ${formatDate(p.updatedAt)}`,
+      ];
 
-A seguinte tarefa ainda aguarda atualização:
-
-${emoji} *${p.titulo}*
-
-⚠️ Urgência: ${urg}
-
-Por favor, acesse o sistema para conferir os detalhes e atualizar o status conforme o andamento:
-
-• Pendente → Em andamento
-• Em andamento → Concluído
-
-No sistema você também poderá visualizar observações, anexos e demais tarefas pendentes.
-
-📅 Criado em: ${formatDate(p.createdAt)}
-🔄 Última atualização: ${formatDate(p.updatedAt)}`;
-  }
-
-  return `Olá, ${p.nome}! 👋
-
-Você foi atribuído como responsável pela conclusão da seguinte tarefa:
-
-${emoji} *${p.titulo}*
-
-⚠️ Urgência: ${urg}
-
-Por favor, acesse o sistema para conferir os detalhes da tarefa e atualizar o status conforme o andamento:
-
-• Pendente → Em andamento
-• Em andamento → Concluído
-
-No sistema você também poderá visualizar observações, anexos e demais tarefas pendentes.
-
-📅 Criado em: ${formatDate(p.createdAt)}
-🔄 Última atualização: ${formatDate(p.updatedAt)}`;
+  return linhas.join("\n");
 }
