@@ -38,8 +38,8 @@ export async function POST(req: NextRequest) {
   const hashed = await hashPassword(String(novaSenha));
   await prisma.$executeRawUnsafe(`UPDATE "Funcionario" SET senhaPortal=? WHERE id=?`, hashed, funcionario.id);
 
-  const token = createPortalSessionToken({ id: funcionario.id, nome: funcionario.nome, matricula: funcionario.matricula });
+  const token = await createPortalSessionToken({ id: funcionario.id, nome: funcionario.nome, matricula: funcionario.matricula });
   const response = NextResponse.json({ user: { id: funcionario.id, nome: funcionario.nome, matricula: funcionario.matricula } });
-  response.cookies.set(PORTAL_COOKIE_NAME, token, { httpOnly: true, maxAge: 60 * 60 * 24 * 7, path: "/" });
+  response.cookies.set(PORTAL_COOKIE_NAME, token, { httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: "lax", maxAge: 60 * 60 * 24 * 7, path: "/" });
   return response;
 }

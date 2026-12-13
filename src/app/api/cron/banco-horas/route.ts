@@ -3,13 +3,13 @@ import { prisma } from "@/lib/prisma";
 import { dispararEvento } from "@/lib/notificacao-config";
 import { getConfigsBanco, getLancamentos, resumirBanco } from "@/lib/banco-horas";
 import { fmtHoras } from "@/lib/folha-calculo";
+import { cronAutorizado } from "@/lib/cron-auth";
 
 export const maxDuration = 60;
 
 /** Cron semanal (segunda): saldo do banco de horas vencido ou vencendo em 30 dias. */
 export async function GET(req: NextRequest) {
-  const auth = req.headers.get("authorization");
-  if (process.env.CRON_SECRET && auth !== `Bearer ${process.env.CRON_SECRET}`) {
+  if (!(await cronAutorizado(req))) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
   const dryRun = req.nextUrl.searchParams.get("dryRun") === "1";

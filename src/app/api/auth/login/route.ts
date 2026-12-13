@@ -42,10 +42,10 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Credenciais inválidas" }, { status: 401 });
     }
     const pages = parsePages(user.pages);
-    const token = createSessionToken({ id: user.id, name: user.name, email: user.email, role: user.role, pages });
+    const token = await createSessionToken({ id: user.id, name: user.name, email: user.email, role: user.role, pages });
     const response = NextResponse.json({ user: { id: user.id, name: user.name, email: user.email, role: user.role, pages } });
     const maxAge = 60 * 60 * 24 * 7;
-    response.cookies.set("session", token, { httpOnly: true, maxAge, path: "/" });
+    response.cookies.set("session", token, { httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: "lax", maxAge, path: "/" });
     response.cookies.set("user-meta", JSON.stringify({ pages: pages ?? null }), { httpOnly: false, maxAge, path: "/" });
     return response;
   }
@@ -62,10 +62,10 @@ export async function POST(req: NextRequest) {
   if (resp && resp.senha === password) {
     const role = resp.permissao ?? "COMPRAS";
     const pages = parsePages(resp.pages);
-    const token = createSessionToken({ id: resp.id, name: resp.nome, email: "", role, pages });
+    const token = await createSessionToken({ id: resp.id, name: resp.nome, email: "", role, pages });
     const response = NextResponse.json({ user: { id: resp.id, name: resp.nome, email: "", role, pages } });
     const maxAge = 60 * 60 * 24 * 7;
-    response.cookies.set("session", token, { httpOnly: true, maxAge, path: "/" });
+    response.cookies.set("session", token, { httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: "lax", maxAge, path: "/" });
     response.cookies.set("user-meta", JSON.stringify({ pages: pages ?? null }), { httpOnly: false, maxAge, path: "/" });
     return response;
   }

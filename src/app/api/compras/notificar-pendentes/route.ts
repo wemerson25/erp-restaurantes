@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { ensureComprasTables } from "@/lib/compras-setup";
 import { sendWhatsAppText } from "@/lib/whatsapp";
 import { buildWhatsappMsg } from "@/lib/whatsapp-templates";
+import { cronAutorizado } from "@/lib/cron-auth";
 
 type PendingRow = {
   id: string;
@@ -50,9 +51,7 @@ const SQL_SERVICOS = `
 `;
 
 export async function GET(req: NextRequest) {
-  // Verify Vercel cron secret
-  const auth = req.headers.get("authorization");
-  if (process.env.CRON_SECRET && auth !== `Bearer ${process.env.CRON_SECRET}`) {
+  if (!(await cronAutorizado(req))) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 

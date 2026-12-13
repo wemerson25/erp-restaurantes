@@ -4,6 +4,7 @@ import { dispararEvento } from "@/lib/notificacao-config";
 import { ensureFeriasColumns } from "@/lib/ferias-setup";
 import { sleep } from "@/lib/whatsapp";
 import { fmtBRT, todayStrBRT } from "@/lib/brt";
+import { cronAutorizado } from "@/lib/cron-auth";
 
 export const maxDuration = 60;
 
@@ -12,8 +13,7 @@ function daysBetween(a: Date, b: Date) {
 }
 
 export async function GET(req: NextRequest) {
-  const auth = req.headers.get("authorization");
-  if (process.env.CRON_SECRET && auth !== `Bearer ${process.env.CRON_SECRET}`) {
+  if (!(await cronAutorizado(req))) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
   await ensureFeriasColumns();

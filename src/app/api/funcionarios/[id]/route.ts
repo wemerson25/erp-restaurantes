@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { Prisma } from "@prisma/client";
 import { getSession } from "@/lib/auth";
 import { dispararEvento } from "@/lib/notificacao-config";
 import { ensureFuncionarioColumns } from "@/lib/funcionario-setup";
@@ -15,6 +16,12 @@ const CAMPOS_AUDITADOS: Record<string, string> = {
   tipoDemissao: "Tipo de demissão", turno: "Turno",
   telefone: "Telefone", endereco: "Endereço", email: "E-mail", pisPassep: "PIS", ctps: "CTPS",
 };
+
+// Campos que nunca podem ser alterados por esta rota (senha do portal, chaves e dados de sistema).
+const CAMPOS_BLOQUEADOS = new Set(["id", "senhaPortal", "desligamentoSnapshot", "createdAt", "updatedAt"]);
+const CAMPOS_PERMITIDOS = new Set<string>(
+  Object.values(Prisma.FuncionarioScalarFieldEnum).filter((c) => !CAMPOS_BLOQUEADOS.has(c)),
+);
 
 const TIPO_CONTRATO_LABEL: Record<string, string> = {
   CLT: "CLT", PJ: "PJ", TEMPORARIO: "Temporário", ESTAGIO: "Estágio", HORISTA: "Horista",
@@ -52,7 +59,15 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
   await ensureFuncionarioColumns();
 
   const { id } = await params;
-  const data = await req.json();
+  const body = await req.json();
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return NextResponse.json({ error: "Dados inválidos" }, { status: 400 });
+  }
+  // Aceita só colunas reais do funcionário; o resto é ignorado.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- mesmo formato livre que a rota já recebia
+  const data: Record<string, any> = Object.fromEntries(
+    Object.entries(body).filter(([k]) => CAMPOS_PERMITIDOS.has(k)),
+  );
 
   const antes = await prisma.funcionario.findUnique({
     where: { id },

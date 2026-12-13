@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { dispararEvento } from "@/lib/notificacao-config";
 import { listarSituacaoAso } from "@/lib/exames-db";
 import { LABEL_EXAME } from "@/lib/exames";
+import { cronAutorizado } from "@/lib/cron-auth";
 
 export const maxDuration = 60;
 
@@ -13,8 +14,7 @@ const fmt = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}`
  * Destinatários: Configurações → evento ASO_VENCENDO.
  */
 export async function GET(req: NextRequest) {
-  const auth = req.headers.get("authorization");
-  if (process.env.CRON_SECRET && auth !== `Bearer ${process.env.CRON_SECRET}`) {
+  if (!(await cronAutorizado(req))) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
   const dryRun = req.nextUrl.searchParams.get("dryRun") === "1";

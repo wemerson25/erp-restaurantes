@@ -1,11 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
+import { verifyToken } from "@/lib/session-token";
 
 const PUBLIC_PATHS = ["/login", "/contagem", "/candidatar", "/integracao", "/cronometro", "/conferencia-caixa"];
 
 const RH_ROLES = new Set(["ADMIN", "RH", "GERENTE"]);
 const COMPRAS_ROLES = new Set(["ADMIN", "RH", "GERENTE", "COMPRAS", "ESTOQUE"]);
 
-export function middleware(request: NextRequest) {
+export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
   if (
@@ -27,14 +28,17 @@ export function middleware(request: NextRequest) {
     return NextResponse.next();
   }
 
-  const sessionCookie = request.cookies.get("session");
-  if (!sessionCookie) {
-    return NextResponse.redirect(new URL("/login", request.url));
+  // Cookie ausente, adulterado ou expirado → login. Tokens antigos (sem assinatura) também caem aqui.
+  const user = await verifyToken<{ id: string; role: string; pages?: string[]; kind?: string }>(
+    request.cookies.get("session")?.value,
+  );
+  if (!user || user.kind === "portal") {
+    const res = NextResponse.redirect(new URL("/login", request.url));
+    res.cookies.set("session", "", { maxAge: 0, path: "/" });
+    return res;
   }
 
   try {
-    const decoded = Buffer.from(sessionCookie.value, "base64").toString("utf-8");
-    const user = JSON.parse(decoded) as { id: string; role: string; pages?: string[] };
     const role = user.role ?? "";
     const pages = Array.isArray(user.pages) && user.pages.length > 0 ? user.pages : null;
 

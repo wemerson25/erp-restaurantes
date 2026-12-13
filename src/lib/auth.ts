@@ -1,5 +1,6 @@
 import bcrypt from "bcryptjs";
 import { cookies } from "next/headers";
+import { signToken, verifyToken } from "@/lib/session-token";
 
 export interface SessionUser {
   id: string;
@@ -17,22 +18,15 @@ export async function verifyPassword(password: string, hash: string): Promise<bo
   return bcrypt.compare(password, hash);
 }
 
-// Reads the session cookie directly — no DB call.
-// Data is trusted as-is; stale role/pages take effect on next login.
+// Lê o cookie de sessão e confere a assinatura — sem consulta ao banco.
+// Papel e páginas valem até o próximo login.
 export async function getSession(): Promise<SessionUser | null> {
   const cookieStore = await cookies();
-  const sessionCookie = cookieStore.get("session");
-  if (!sessionCookie) return null;
-  try {
-    const decoded = Buffer.from(sessionCookie.value, "base64").toString("utf-8");
-    const user = JSON.parse(decoded) as SessionUser;
-    if (!user.id || !user.name || !user.role) return null;
-    return user;
-  } catch {
-    return null;
-  }
+  const user = await verifyToken<SessionUser & { kind?: string }>(cookieStore.get("session")?.value);
+  if (!user || user.kind === "portal" || !user.id || !user.name || !user.role) return null;
+  return { id: user.id, name: user.name, email: user.email, role: user.role, pages: user.pages };
 }
 
-export function createSessionToken(user: SessionUser): string {
-  return Buffer.from(JSON.stringify(user)).toString("base64");
+export async function createSessionToken(user: SessionUser): Promise<string> {
+  return signToken(user);
 }

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { dispararEvento } from "@/lib/notificacao-config";
 import { todayStrBRT, fmtBRT } from "@/lib/brt";
+import { cronAutorizado } from "@/lib/cron-auth";
 
 export const maxDuration = 60;
 
@@ -16,8 +17,7 @@ const ANTECEDENCIAS = [7, 1];
  * Destinatários configuráveis em Configurações → evento PERIODO_EXPERIENCIA.
  */
 export async function GET(req: NextRequest) {
-  const auth = req.headers.get("authorization");
-  if (process.env.CRON_SECRET && auth !== `Bearer ${process.env.CRON_SECRET}`) {
+  if (!(await cronAutorizado(req))) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
   const dryRun = req.nextUrl.searchParams.get("dryRun") === "1";
