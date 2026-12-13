@@ -24,15 +24,8 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Email e senha obrigatórios" }, { status: 400 });
   }
 
-  // Fast path: check User table first, without running the (slow) full schema setup.
-  // Only fall back to ensureComprasTables() below when this misses — that's the
-  // one case that genuinely needs the Responsavel table / column migrations.
-  let userRows = await findUserByEmail(email);
-  if (userRows.length === 0) {
-    await ensureComprasTables();
-    userRows = await findUserByEmail(email);
-  }
-  const user = userRows[0];
+  // Consulta direta, sem rodar a preparação completa do banco (lenta).
+  const user = (await findUserByEmail(email))[0];
   if (user) {
     if (user.role === "BLOQUEADO") {
       return NextResponse.json({ error: "Acesso bloqueado. Contate o administrador." }, { status: 403 });
@@ -51,10 +44,19 @@ export async function POST(req: NextRequest) {
   }
 
   // Check Responsavel table (login + plain-text senha)
-  const respRows = await prisma.$queryRawUnsafe<{ id: string; nome: string; login: string | null; senha: string | null; permissao: string | null; pages: string | null }[]>(
+  // Só roda a preparação das tabelas de Compras se a consulta falhar (tabela/coluna ainda não existe).
+  type RespRow = { id: string; nome: string; login: string | null; senha: string | null; permissao: string | null; pages: string | null };
+  const findResp = () => prisma.$queryRawUnsafe<RespRow[]>(
     `SELECT id, nome, login, senha, permissao, pages FROM "Responsavel" WHERE login=? AND ativo=1 LIMIT 1`,
     email,
   );
+  let respRows: RespRow[];
+  try {
+    respRows = await findResp();
+  } catch {
+    await ensureComprasTables();
+    respRows = await findResp();
+  }
   const resp = respRows[0];
   if (resp && resp.permissao === "BLOQUEADO") {
     return NextResponse.json({ error: "Acesso bloqueado. Contate o administrador." }, { status: 403 });

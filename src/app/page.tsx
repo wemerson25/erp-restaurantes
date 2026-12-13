@@ -1,18 +1,14 @@
 export const dynamic = "force-dynamic";
 
 import { getSession } from "@/lib/auth";
-import { ensureComprasTables } from "@/lib/compras-setup";
-import { ensureProducaoTables } from "@/lib/producao-setup";
-import { ensureCaixaTables } from "@/lib/caixa-setup";
 import { redirect } from "next/navigation";
 import Link from "next/link";
 import Image from "next/image";
 import { Users, ShoppingCart, ArrowRight, ShieldCheck, ChefHat, ClipboardList } from "lucide-react";
 
 export default async function Home() {
-  await ensureComprasTables();
-  await ensureProducaoTables();
-  await ensureCaixaTables();
+  // A preparação das tabelas de Compras/Produção/Caixa roda no layout de cada módulo;
+  // aqui ela só atrasava a tela inicial logo depois do login.
   const session = await getSession();
   if (!session) redirect("/login");
 
