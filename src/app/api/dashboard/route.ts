@@ -49,7 +49,7 @@ export async function GET() {
     rawAdvertencias,
   ] = await Promise.all([
     prisma.funcionario.count(),
-    prisma.funcionario.count({ where: { status: "ATIVO" } }),
+    prisma.funcionario.count({ where: { status: { in: ["ATIVO", "AVISO_PREVIO"] } } }),
     prisma.ferias.count({
       where: {
         status: "EM_ANDAMENTO",
@@ -63,10 +63,10 @@ export async function GET() {
     prisma.funcionario.count({
       where: { dataDemissao: { gte: monthStart } },
     }),
-    // Conta só ATIVOS por restaurante (via groupBy para ser compatível com Turso)
+    // Conta ATIVOS + em aviso prévio por restaurante (via groupBy para ser compatível com Turso)
     prisma.funcionario.groupBy({
       by: ["restauranteId"],
-      where: { status: "ATIVO" },
+      where: { status: { in: ["ATIVO", "AVISO_PREVIO"] } },
       _count: { restauranteId: true },
     }),
     // Ranking: Atrasos do mês anterior (cargos de confiança excluídos)

@@ -8,6 +8,7 @@ import { Textarea } from "@/components/ui/textarea";
 
 interface Cargo { id: string; nome: string; departamento: string; salarioBase: number }
 interface Restaurante { id: string; nome: string }
+interface Horario { id: string; nome: string }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 interface Props {
@@ -19,8 +20,10 @@ interface Props {
 export function FuncionarioForm({ funcionario, onSuccess, onCancel }: Props) {
   const [cargos, setCargos] = useState<Cargo[]>([]);
   const [restaurantes, setRestaurantes] = useState<Restaurante[]>([]);
+  const [horariosTrabalho, setHorariosTrabalho] = useState<Horario[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [contratacaoDiferente, setContratacaoDiferente] = useState(false);
 
   const [form, setForm] = useState({
     nome: "",
@@ -44,14 +47,17 @@ export function FuncionarioForm({ funcionario, onSuccess, onCancel }: Props) {
     pisPassep: "",
     observacoes: "",
     cargoId: "",
+    horarioTrabalhoId: "",
     restauranteId: "",
+    restauranteContratacaoId: "",
   });
 
   useEffect(() => {
     Promise.all([
       fetch("/api/cargos").then((r) => r.json()),
       fetch("/api/restaurantes").then((r) => r.json()),
-    ]).then(([c, r]) => { setCargos(c); setRestaurantes(r); });
+      fetch("/api/horarios").then((r) => r.json()),
+    ]).then(([c, r, h]) => { setCargos(c); setRestaurantes(r); setHorariosTrabalho(h); });
   }, []);
 
   useEffect(() => {
@@ -79,13 +85,22 @@ export function FuncionarioForm({ funcionario, onSuccess, onCancel }: Props) {
         pisPassep: String(funcionario.pisPassep ?? ""),
         observacoes: String(funcionario.observacoes ?? ""),
         cargoId: String(funcionario.cargoId ?? ""),
+        horarioTrabalhoId: String(funcionario.horarioTrabalhoId ?? ""),
         restauranteId: String(funcionario.restauranteId ?? ""),
+        restauranteContratacaoId: String(funcionario.restauranteContratacaoId ?? funcionario.restauranteId ?? ""),
       });
+      setContratacaoDiferente(
+        !!funcionario.restauranteContratacaoId && funcionario.restauranteContratacaoId !== funcionario.restauranteId
+      );
     }
   }, [funcionario]);
 
   function set(field: string, value: string) {
-    setForm((prev) => ({ ...prev, [field]: value }));
+    setForm((prev) => ({
+      ...prev,
+      [field]: value,
+      ...(field === "restauranteId" && !contratacaoDiferente ? { restauranteContratacaoId: value } : {}),
+    }));
   }
 
   async function handleSubmit(e: React.FormEvent) {
@@ -98,7 +113,10 @@ export function FuncionarioForm({ funcionario, onSuccess, onCancel }: Props) {
       const res = await fetch(url, {
         method,
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(form),
+        body: JSON.stringify({
+          ...form,
+          restauranteContratacaoId: contratacaoDiferente ? form.restauranteContratacaoId : form.restauranteId,
+        }),
       });
       if (!res.ok) {
         const d = await res.json();
@@ -196,7 +214,7 @@ export function FuncionarioForm({ funcionario, onSuccess, onCancel }: Props) {
         <h3 className="text-sm font-semibold text-gray-900 mb-3 pb-2 border-b">Dados Profissionais</h3>
         <div className="grid grid-cols-2 gap-3">
           <div>
-            <Label>Restaurante *</Label>
+            <Label>Unidade de Trabalho *</Label>
             <Select value={form.restauranteId} onChange={(e) => set("restauranteId", e.target.value)} required>
               <option value="">Selecione...</option>
               {restaurantes.map((r) => (
@@ -204,6 +222,31 @@ export function FuncionarioForm({ funcionario, onSuccess, onCancel }: Props) {
               ))}
             </Select>
           </div>
+          <div className="col-span-2 -mt-1">
+            <label className="flex items-center gap-2 text-xs text-gray-600">
+              <input
+                type="checkbox"
+                checked={contratacaoDiferente}
+                onChange={(e) => {
+                  const checked = e.target.checked;
+                  setContratacaoDiferente(checked);
+                  if (!checked) set("restauranteContratacaoId", form.restauranteId);
+                }}
+              />
+              Contratado(a) por uma unidade diferente da unidade de trabalho
+            </label>
+          </div>
+          {contratacaoDiferente && (
+            <div>
+              <Label>Unidade de Contratação *</Label>
+              <Select value={form.restauranteContratacaoId} onChange={(e) => set("restauranteContratacaoId", e.target.value)} required>
+                <option value="">Selecione...</option>
+                {restaurantes.map((r) => (
+                  <option key={r.id} value={r.id}>{r.nome}</option>
+                ))}
+              </Select>
+            </div>
+          )}
           <div>
             <Label>Cargo *</Label>
             <Select value={form.cargoId} onChange={(e) => set("cargoId", e.target.value)} required>
@@ -214,11 +257,20 @@ export function FuncionarioForm({ funcionario, onSuccess, onCancel }: Props) {
             </Select>
           </div>
           <div>
+            <Label>Horário de Trabalho</Label>
+            <Select value={form.horarioTrabalhoId} onChange={(e) => set("horarioTrabalhoId", e.target.value)}>
+              <option value="">Não cadastrado (usa regra padrão)</option>
+              {horariosTrabalho.map((h) => (
+                <option key={h.id} value={h.id}>{h.nome}</option>
+              ))}
+            </Select>
+          </div>
+          <div>
             <Label>Data de Admissão *</Label>
             <Input type="date" value={form.dataAdmissao} onChange={(e) => set("dataAdmissao", e.target.value)} required />
           </div>
           <div>
-            <Label>Salário (R$) *</Label>
+            <Label>{form.tipoContrato === "HORISTA" ? "Valor da hora (R$) *" : "Salário (R$) *"}</Label>
             <Input type="number" step="0.01" value={form.salario} onChange={(e) => set("salario", e.target.value)} required />
           </div>
           <div>
@@ -227,6 +279,7 @@ export function FuncionarioForm({ funcionario, onSuccess, onCancel }: Props) {
               <option value="CLT">CLT</option>
               <option value="PJ">PJ</option>
               <option value="TEMPORARIO">Temporário</option>
+              <option value="HORISTA">Horista</option>
             </Select>
           </div>
           <div>

@@ -1,21 +1,32 @@
 "use client";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { LayoutDashboard, ShoppingCart, Wrench, Package, LogOut, Menu, X, ArrowLeftRight } from "lucide-react";
+import { LayoutDashboard, ShoppingCart, Wrench, Package, LogOut, Menu, X, ArrowLeftRight, Lock } from "lucide-react";
 import Image from "next/image";
 import { cn } from "@/lib/utils";
 import { useState } from "react";
 
+function readUserMetaCookie(): string[] | null {
+  if (typeof document === "undefined") return null;
+  const match = document.cookie.split(";").find((c) => c.trim().startsWith("user-meta="));
+  if (!match) return null;
+  try {
+    const val = JSON.parse(decodeURIComponent(match.trim().slice("user-meta=".length)));
+    return Array.isArray(val?.pages) && val.pages.length > 0 ? val.pages : null;
+  } catch { return null; }
+}
+
 const navItems = [
-  { href: "/compras",             label: "Dashboard",          icon: LayoutDashboard, exact: true },
-  { href: "/compras/requisicoes", label: "Requisições de Compra", icon: ShoppingCart },
-  { href: "/compras/servicos",    label: "Serviços & Reparos",  icon: Wrench },
-  { href: "/compras/estoque",     label: "Controle de Estoque", icon: Package },
+  { href: "/compras",              label: "Dashboard",              icon: LayoutDashboard, slug: "compras",             exact: true },
+  { href: "/compras/requisicoes",  label: "Requisições de Compra",  icon: ShoppingCart,    slug: "compras/requisicoes", exact: false },
+  { href: "/compras/servicos",     label: "Serviços & Reparos",     icon: Wrench,          slug: "compras/servicos",    exact: false },
+  { href: "/compras/estoque",      label: "Controle de Estoque",    icon: Package,         slug: "compras/estoque",     exact: false },
 ];
 
 export function SidebarCompras() {
   const pathname = usePathname();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [allowedPages] = useState<string[] | null>(() => readUserMetaCookie());
 
   async function handleLogout() {
     await fetch("/api/auth/logout", { method: "POST" });
@@ -28,20 +39,35 @@ export function SidebarCompras() {
         <Image
           src="/logo-ykedin-transparent.png"
           alt="Grupo Ykedin"
-          width={148}
-          height={52}
+          width={148} height={52}
           className="object-contain"
           style={{ filter: "brightness(0) invert(1)" }}
           priority
         />
-        <p className="text-blue-200 text-xs mt-2 text-center font-medium tracking-wide">
-          COMPRAS & ESTOQUE
-        </p>
+        <p className="text-blue-200 text-xs mt-2 text-center font-medium tracking-wide">COMPRAS & ESTOQUE</p>
       </div>
 
       <nav className="flex-1 px-3 py-4 space-y-0.5 overflow-y-auto">
-        {navItems.map(({ href, label, icon: Icon, exact }) => {
+        {navItems.map(({ href, label, icon: Icon, slug, exact }) => {
           const active = exact ? pathname === href : pathname.startsWith(href);
+          const locked = allowedPages !== null && !allowedPages.includes(slug);
+
+          if (locked) {
+            return (
+              <div
+                key={href}
+                className="flex items-center gap-3 px-3 py-3 rounded-lg text-white/25 cursor-not-allowed select-none"
+              >
+                <Icon size={18} />
+                <span className="flex-1 text-sm font-medium truncate">{label}</span>
+                <div className="flex items-center gap-1 bg-white/10 rounded px-1.5 py-0.5">
+                  <Lock size={10} />
+                  <span className="text-xs">Bloqueado</span>
+                </div>
+              </div>
+            );
+          }
+
           return (
             <Link
               key={href}
@@ -94,10 +120,7 @@ export function SidebarCompras() {
       {mobileOpen && (
         <div className="fixed inset-0 z-40 lg:hidden">
           <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={() => setMobileOpen(false)} />
-          <div
-            className="absolute left-0 top-0 bottom-0 w-72"
-            style={{ background: "linear-gradient(to bottom, #1e40af, #1e3a8a, #0f172a)" }}
-          >
+          <div className="absolute left-0 top-0 bottom-0 w-72" style={{ background: "linear-gradient(to bottom, #1e40af, #1e3a8a, #0f172a)" }}>
             <SidebarContent />
           </div>
         </div>

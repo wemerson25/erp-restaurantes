@@ -30,22 +30,25 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
 
   if (responsavelId && responsavelNome) {
     const [respRows, tarefaRows] = await Promise.all([
-      prisma.$queryRawUnsafe<{ telefone: string }[]>(
-        `SELECT telefone FROM "Responsavel" WHERE id=? AND ativo=1`, responsavelId,
+      prisma.$queryRawUnsafe<{ telefone: string; login: string | null; senha: string | null }[]>(
+        `SELECT telefone, login, senha FROM "Responsavel" WHERE id=? AND ativo=1`, responsavelId,
       ),
-      prisma.$queryRawUnsafe<{ titulo: string; prioridade: string; createdAt: string; updatedAt: string }[]>(
-        `SELECT titulo, prioridade, createdAt, updatedAt FROM "Tarefa" WHERE id=?`, id,
+      prisma.$queryRawUnsafe<{ titulo: string; prioridade: string; prazo: string | null; createdAt: string; updatedAt: string }[]>(
+        `SELECT titulo, prioridade, prazo, createdAt, updatedAt FROM "Tarefa" WHERE id=?`, id,
       ),
     ]);
-    const telefone = respRows[0]?.telefone;
+    const resp = respRows[0];
     const t = tarefaRows[0];
-    if (telefone && t) {
+    if (resp?.telefone && t) {
       const r = await sendWhatsAppText(
-        telefone,
+        resp.telefone,
         buildWhatsappMsg({
           nome: responsavelNome, titulo: t.titulo,
           urgencia: t.prioridade, tipo: "tarefa",
           createdAt: t.createdAt, updatedAt: t.updatedAt,
+          prazo: t.prazo,
+          login: resp.login,
+          senha: resp.senha,
         }),
       );
       if (r.ok) {

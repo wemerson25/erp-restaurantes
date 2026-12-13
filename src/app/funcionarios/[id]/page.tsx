@@ -11,7 +11,7 @@ export default async function FuncionarioPage({ params }: { params: Promise<{ id
   return (
     <div className="flex h-full min-h-screen">
       <Sidebar />
-      <div className="flex-1 flex flex-col lg:ml-60">
+      <div className="flex-1 flex flex-col min-w-0 lg:ml-60">
         <Header title="Perfil do Funcionário" subtitle="Informações completas" user={session} />
         <main className="flex-1 p-3 sm:p-6">
           <FuncionarioDetalhe id={id} />

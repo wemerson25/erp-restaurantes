@@ -52,12 +52,11 @@ export async function POST(req: NextRequest) {
     if (benefit.folgasUsadas >= 2)
       return NextResponse.json({ error: "Todas as folgas já foram utilizadas" }, { status: 400 });
 
-    // Validate day of week + holiday
+    // Dia da semana + feriado: fora da regra é permitido, mas sinalizado (aviso)
     const feriados = await prisma.feriado.findMany({ select: { data: true, recorrente: true } });
     const feriadosLite = feriados.map((f) => ({ data: f.data.toISOString(), recorrente: f.recorrente }));
     const validation = validateFolgaDay(dateStr, feriadosLite);
-    if (!validation.valid)
-      return NextResponse.json({ error: validation.reason }, { status: 400 });
+    const aviso = validation.valid ? null : validation.reason ?? "Data fora da regra estabelecida.";
 
     const dataDate = new Date(`${dateStr}T12:00:00Z`);
 
@@ -105,11 +104,12 @@ export async function POST(req: NextRequest) {
       `Restaurante: ${funcionario.restaurante.nome}`,
       `Folga: *Benefício Anual — ${anoReferencia}º ano de empresa*`,
       `Data de uso: *${dataFormatada}*`,
+      ...(aviso ? [`⚠️ _Exceção: ${aviso}_`] : []),
       `\n_RH — Grupo Ykedin_`,
     ].join("\n");
-    dispararEvento("FOLGA_USADA", msg, funcionario.telefone ?? undefined).catch(() => {});
+    await dispararEvento("FOLGA_USADA", msg, funcionario.telefone ?? undefined);
 
-    return NextResponse.json({ ok: true });
+    return NextResponse.json({ ok: true, aviso });
   } catch (e) {
     return NextResponse.json({ error: "Erro interno", detail: e instanceof Error ? e.message : String(e) }, { status: 500 });
   }

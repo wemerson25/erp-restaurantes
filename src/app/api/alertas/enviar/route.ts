@@ -3,6 +3,8 @@ import { prisma } from "@/lib/prisma";
 import { getSession } from "@/lib/auth";
 import { sendWhatsAppText, sleep } from "@/lib/whatsapp";
 import { ensureBeneficioExtraTable } from "@/lib/beneficio-extra-setup";
+import { ensureFeriasColumns } from "@/lib/ferias-setup";
+import { fmtBRT } from "@/lib/brt";
 
 export const maxDuration = 60;
 
@@ -14,7 +16,7 @@ function daysBetween(a: Date, b: Date) {
   return Math.floor((b.getTime() - a.getTime()) / (1000 * 60 * 60 * 24));
 }
 function fmtDate(d: Date) {
-  return d.toLocaleDateString("pt-BR", { timeZone: "UTC", day: "2-digit", month: "2-digit" });
+  return fmtBRT(d);
 }
 
 /* ─── Tipos de alerta ─────────────────────────────────────────── */
@@ -89,12 +91,13 @@ export async function POST(req: NextRequest) {
 
   try {
     await ensureBeneficioExtraTable();
+    await ensureFeriasColumns();
     const body = await req.json().catch(() => ({})) as { dryRun?: boolean; gestorTelefones?: string[]; grupos?: string[] };
     const dryRun = body.dryRun === true;
     const gestorTelefones: string[] = Array.isArray(body.gestorTelefones) && body.gestorTelefones.length > 0
       ? body.gestorTelefones
       : (process.env.WHATSAPP_GESTAO ? [process.env.WHATSAPP_GESTAO] : []);
-    const ALL_GRUPOS = ["ferias", "aniversarios", "folgas", "admissoes", "demissoes", "vagas"];
+    const ALL_GRUPOS = ["ferias", "aniversarios", "folgas", "admissoes", "demissoes", "vagas", "experiencia"];
     const grupos = new Set<string>(
       Array.isArray(body.grupos) && body.grupos.length > 0 ? body.grupos : ALL_GRUPOS
     );
@@ -102,16 +105,30 @@ export async function POST(req: NextRequest) {
       FERIAS_INICIANDO: "ferias", FERIAS_VENCENDO: "ferias",
       ANIVERSARIO_HOJE: "aniversarios", ANIVERSARIO_SEMANA: "aniversarios", ANIVERSARIO_ADMISSAO: "aniversarios",
       FOLGA_ANIVERSARIO_EXPIRANDO: "folgas", FOLGA_EXTRA_EXPIRANDO: "folgas",
+      PERIODO_EXPERIENCIA_1: "experiencia", PERIODO_EXPERIENCIA_2: "experiencia", PERIODO_EXPERIENCIA_3: "experiencia",
     };
 
-    const today = new Date(); today.setUTCHours(0, 0, 0, 0);
+    // Normalize "today" to BRT midnight (avoids off-by-one between 21h-23h59 BRT)
+    const todayBRTStr = new Date().toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" });
+    const today = new Date(todayBRTStr + "T00:00:00-03:00");
     const em7dias  = new Date(today); em7dias.setUTCDate(em7dias.getUTCDate() + 7);
     const em30dias = new Date(today); em30dias.setUTCDate(em30dias.getUTCDate() + 30);
     const ha7dias  = new Date(today); ha7dias.setUTCDate(ha7dias.getUTCDate() - 7);
 
+    // Datas alvo para alertas de período de experiência (7 dias antes do vencimento de cada período)
+    // P1 vence em adm+30: alerta quando adm = hoje-23
+    // P2 vence em adm+60: alerta quando adm = hoje-53
+    // P3 vence em adm+90: alerta quando adm = hoje-83
+    function dayRange(offsetDays: number) {
+      const d = new Date(today); d.setUTCDate(d.getUTCDate() - offsetDays);
+      const start = new Date(d); start.setUTCHours(0, 0, 0, 0);
+      const end = new Date(d); end.setUTCHours(23, 59, 59, 999);
+      return { gte: start, lte: end };
+    }
+
     const [
       funcionarios, feriasProximas, todasFerias, folgasAniv, folgasExtra,
-      recemAdmitidos, recemDemitidos, vagasAbertas,
+      recemAdmitidos, recemDemitidos, vagasAbertas, funcsPeriodo,
     ] = await Promise.all([
       prisma.funcionario.findMany({
         where: { status: "ATIVO" },
@@ -148,6 +165,22 @@ export async function POST(req: NextRequest) {
         where: { status: "ABERTA" },
         select: { titulo: true, restaurante: { select: { nome: true } }, createdAt: true },
         orderBy: { createdAt: "asc" },
+      }),
+      // Funcionários cujo período de experiência vence em exatamente 7 dias
+      prisma.funcionario.findMany({
+        where: {
+          status: "ATIVO",
+          OR: [
+            { dataAdmissao: dayRange(23) }, // P1 vence em 7 dias
+            { dataAdmissao: dayRange(53) }, // P2 vence em 7 dias
+            { dataAdmissao: dayRange(83) }, // P3 vence em 7 dias
+          ],
+        },
+        select: {
+          id: true, nome: true, dataAdmissao: true,
+          cargo: { select: { nome: true } },
+          restaurante: { select: { nome: true } },
+        },
       }),
     ]);
 
@@ -223,12 +256,21 @@ export async function POST(req: NextRequest) {
       (a.prioridade === "alta" ? altas : medias).push(a);
     }
 
-    // Aniversários
+    // Aniversários — comparar em BRT para evitar erro nas bordas de meia-noite
+    const brtDayMonth = (d: Date) => {
+      const s = d.toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" });
+      const [y, m, day] = s.split("-").map(Number);
+      return { y, m, day, s };
+    };
+    const todayBRTParts = brtDayMonth(today);
+
     for (const func of funcionarios) {
-      const nasc = new Date(func.dataNascimento);
-      const y = today.getUTCFullYear();
-      const bdThis = new Date(Date.UTC(y, nasc.getUTCMonth(), nasc.getUTCDate()));
-      const bd = bdThis >= today ? bdThis : new Date(Date.UTC(y + 1, nasc.getUTCMonth(), nasc.getUTCDate()));
+      const nascBRT = brtDayMonth(new Date(func.dataNascimento));
+      const y = todayBRTParts.y;
+      const bdStrThis = `${y}-${String(nascBRT.m).padStart(2,"0")}-${String(nascBRT.day).padStart(2,"0")}`;
+      const bdStrNext = `${y+1}-${String(nascBRT.m).padStart(2,"0")}-${String(nascBRT.day).padStart(2,"0")}`;
+      const bdThis = new Date(bdStrThis + "T00:00:00-03:00");
+      const bd = bdThis >= today ? bdThis : new Date(bdStrNext + "T00:00:00-03:00");
       const dias = daysBetween(today, bd);
       if (dias > 7) continue;
       const a: Alert = {
@@ -243,10 +285,11 @@ export async function POST(req: NextRequest) {
 
     // Aniversários de empresa (hoje)
     for (const func of funcionarios) {
+      const admBRT = brtDayMonth(new Date(func.dataAdmissao));
+      const anivStr = `${todayBRTParts.y}-${String(admBRT.m).padStart(2,"0")}-${String(admBRT.day).padStart(2,"0")}`;
+      if (anivStr !== todayBRTParts.s) continue;
       const adm = new Date(func.dataAdmissao);
-      const y = today.getUTCFullYear();
-      const anivHoje = new Date(Date.UTC(y, adm.getUTCMonth(), adm.getUTCDate()));
-      if (anivHoje.toISOString().slice(0, 10) !== today.toISOString().slice(0, 10)) continue;
+      const y = todayBRTParts.y;
       const anos = y - adm.getUTCFullYear();
       if (anos < 1) continue;
       medias.push({
@@ -254,6 +297,23 @@ export async function POST(req: NextRequest) {
         descricao: `🏆 ${func.nome} completa ${anos} ano(s) de empresa hoje`,
         funcionarioId: func.id, funcionarioNome: func.nome,
         funcionarioTelefone: func.telefone ?? undefined,
+      });
+    }
+
+    // Alertas de período de experiência (7 dias antes de cada vencimento)
+    for (const f of funcsPeriodo) {
+      const adm = new Date(f.dataAdmissao);
+      const diasDesde = daysBetween(adm, today);
+      const periodo = diasDesde < 30 ? 1 : diasDesde < 60 ? 2 : 3;
+      const dataFim = new Date(adm.getTime() + periodo * 30 * 24 * 60 * 60 * 1000);
+      const tipo = `PERIODO_EXPERIENCIA_${periodo}` as string;
+      altas.push({
+        tipo,
+        prioridade: "alta",
+        descricao: `⏰ ${f.nome} (${f.cargo.nome} / ${f.restaurante.nome}) — ${periodo}° período de experiência vence em 7 dias (${fmtDate(dataFim)})`,
+        data: dataFim.toISOString().slice(0, 10),
+        funcionarioId: f.id,
+        funcionarioNome: f.nome,
       });
     }
 
@@ -270,7 +330,7 @@ export async function POST(req: NextRequest) {
     }
 
     /* ── Montar mensagens ── */
-    const dataHoje = today.toLocaleDateString("pt-BR", { timeZone: "UTC", day: "2-digit", month: "2-digit", year: "numeric" });
+    const dataHoje = new Date().toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo", day: "2-digit", month: "2-digit", year: "numeric" });
 
     interface Msg { to: string; label: string; text: string }
     const mensagens: Msg[] = [];
@@ -315,6 +375,37 @@ export async function POST(req: NextRequest) {
       const text = buildIndividualMessage(alert.tipo, alert.funcionarioNome ?? "", extra);
       if (!text) continue;
       mensagens.push({ to: alert.funcionarioTelefone, label: `Individual → ${alert.funcionarioNome} (${alert.tipo})`, text });
+    }
+
+    // Mensagens dedicadas para Wemerson e Dine sobre período de experiência
+    const periodAlerts = funcsPeriodo.filter(() => grupos.has("experiencia"));
+    if (periodAlerts.length > 0) {
+      const gestoresExp = await prisma.$queryRawUnsafe<{ nome: string; telefone: string }[]>(
+        `SELECT nome, telefone FROM "Gestor" WHERE ativo=1 AND nome IN ('Wemerson', 'Dine')`
+      );
+      if (gestoresExp.length > 0) {
+        const linhas: string[] = [`⏰ *Período de Experiência — Vencimento em 7 dias*\n`, `_${dataHoje}_\n`];
+        for (const f of funcsPeriodo) {
+          const adm = new Date(f.dataAdmissao);
+          const diasDesde = daysBetween(adm, today);
+          const periodo = diasDesde < 30 ? 1 : diasDesde < 60 ? 2 : 3;
+          const dataFim = new Date(adm.getTime() + periodo * 30 * 24 * 60 * 60 * 1000);
+          linhas.push(`👤 *${f.nome}*`);
+          linhas.push(`   ${f.cargo.nome} | ${f.restaurante.nome}`);
+          linhas.push(`   Admissão: ${fmtDate(adm)}`);
+          linhas.push(`   *${periodo}° Período* vence em *${fmtDate(dataFim)}*`);
+          linhas.push("");
+        }
+        linhas.push(`⚠️ Avaliar renovação ou rescisão do contrato.`);
+        linhas.push(`\n_RH — Grupo Ykedin_`);
+        const expText = linhas.join("\n");
+        for (const g of gestoresExp) {
+          const jaNoResumo = gestorTelefones.includes(g.telefone);
+          if (!jaNoResumo) {
+            mensagens.push({ to: g.telefone, label: `Período Experiência → ${g.nome}`, text: expText });
+          }
+        }
+      }
     }
 
     /* ── Enviar ── */

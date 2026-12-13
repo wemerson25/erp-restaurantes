@@ -13,7 +13,7 @@ export default async function ComprasLayout({ children }: { children: React.Reac
   return (
     <div className="flex h-full min-h-screen">
       <SidebarCompras />
-      <div className="flex-1 flex flex-col lg:ml-60">
+      <div className="flex-1 flex flex-col min-w-0 lg:ml-60">
         {children}
       </div>
     </div>

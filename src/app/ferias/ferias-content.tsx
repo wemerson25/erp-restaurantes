@@ -24,7 +24,10 @@ interface PeriodoInfo {
   diasSaldo: number;
   status: "ADQUIRINDO" | "ADQUIRIDO" | "PARCIAL" | "VENCENDO" | "VENCIDO" | "CONCEDIDO";
   diasParaVencer: number;
-  ferias: Array<{ id: string; dataInicio: string; dataFim: string; diasCorridos: number; diasVendidos: number; status: string }>;
+  ferias: Array<{
+    id: string; dataInicio: string; dataFim: string; diasCorridos: number; diasVendidos: number; status: string;
+    diasNoPeriodo: number; foraDoPrazo: boolean; referenciaManual: boolean;
+  }>;
 }
 
 interface FuncionarioSituacao {
@@ -44,6 +47,7 @@ interface FuncionarioSituacao {
 
 interface FeriasHistorico {
   id: string;
+  funcionarioId: string;
   dataInicio: string;
   dataFim: string;
   diasCorridos: number;
@@ -73,10 +77,9 @@ const FERIAS_STATUS_CFG: Record<string, string> = {
   CANCELADA:    "bg-gray-100 text-gray-400",
 };
 
-function fmt(d: string) { return new Date(d).toLocaleDateString("pt-BR"); }
+function fmt(d: string) { return new Date(d).toLocaleDateString("pt-BR", { timeZone: "UTC" }); }
 function fmtShort(d: string) {
-  const dt = new Date(d);
-  return dt.toLocaleDateString("pt-BR", { day: "2-digit", month: "short", year: "2-digit" });
+  return new Date(d).toLocaleDateString("pt-BR", { timeZone: "UTC", day: "2-digit", month: "short", year: "2-digit" });
 }
 
 // ── Main component ─────────────────────────────────────────────────────────
@@ -284,28 +287,11 @@ export function FeriasContent() {
                               return (
                                 <div key={p.numero} className={cn("rounded-xl border p-4 bg-white", pc.border)}>
                                   <div className="flex items-start justify-between gap-4 mb-3">
-                                    <div>
-                                      <div className="flex items-center gap-2 mb-1">
-                                        <span className="text-sm font-semibold text-gray-800">{p.label}</span>
-                                        <span className={cn("text-xs px-2 py-0.5 rounded-full border font-medium", pc.color, pc.bg, pc.border)}>
-                                          {pc.label}
-                                        </span>
-                                      </div>
-                                      <div className="grid grid-cols-2 gap-x-8 gap-y-1 text-xs text-gray-500">
-                                        <span>Período Aquisitivo: <strong className="text-gray-700">{fmtShort(p.inicioAquisitivo)} → {fmtShort(p.fimAquisitivo)}</strong></span>
-                                        <span>Período Concessivo: <strong className="text-gray-700">{fmtShort(p.inicioConcessivo)} → {fmtShort(p.fimConcessivo)}</strong></span>
-                                        {p.status !== "ADQUIRINDO" && (
-                                          <span className={cn(
-                                            "font-medium",
-                                            p.diasParaVencer < 0 ? "text-red-600" : p.diasParaVencer <= 60 ? "text-orange-600" : "text-gray-500"
-                                          )}>
-                                            Vencimento: <strong>{fmtShort(p.fimConcessivo)}</strong>
-                                            {p.diasParaVencer < 0
-                                              ? ` (venceu há ${Math.abs(p.diasParaVencer)} dias)`
-                                              : ` (${p.diasParaVencer} dias restantes)`}
-                                          </span>
-                                        )}
-                                      </div>
+                                    <div className="flex items-center gap-2">
+                                      <span className="text-sm font-semibold text-gray-800">{p.label}</span>
+                                      <span className={cn("text-xs px-2 py-0.5 rounded-full border font-medium", pc.color, pc.bg, pc.border)}>
+                                        {pc.label}
+                                      </span>
                                     </div>
                                     {p.status !== "ADQUIRINDO" && (
                                       <div className="text-right flex-shrink-0">
@@ -313,6 +299,28 @@ export function FeriasContent() {
                                         <p className="text-xs text-gray-400">de saldo</p>
                                       </div>
                                     )}
+                                  </div>
+
+                                  {/* As duas datas que importam na prática */}
+                                  <div className="grid grid-cols-2 gap-3 mb-3">
+                                    <div className="rounded-lg bg-gray-50 border border-gray-100 px-3 py-2">
+                                      <p className="text-xs text-gray-400">Terá saldo disponível em</p>
+                                      <p className="text-sm font-semibold text-gray-800">{fmtShort(p.inicioConcessivo)}</p>
+                                    </div>
+                                    <div className="rounded-lg bg-gray-50 border border-gray-100 px-3 py-2">
+                                      <p className="text-xs text-gray-400">Prazo limite p/ conceder</p>
+                                      <p className={cn(
+                                        "text-sm font-semibold",
+                                        p.diasParaVencer < 0 ? "text-red-600" : p.diasParaVencer <= 60 ? "text-orange-600" : "text-gray-800"
+                                      )}>
+                                        {fmtShort(p.fimConcessivo)}
+                                        {p.status !== "ADQUIRINDO" && (
+                                          <span className="block text-xs font-normal">
+                                            {p.diasParaVencer < 0 ? `venceu há ${Math.abs(p.diasParaVencer)}d` : `${p.diasParaVencer}d restantes`}
+                                          </span>
+                                        )}
+                                      </p>
+                                    </div>
                                   </div>
 
                                   {/* Progress bar */}
@@ -331,6 +339,11 @@ export function FeriasContent() {
                                     </div>
                                   )}
 
+                                  {/* Período aquisitivo — detalhe técnico, menos destaque */}
+                                  <p className="text-xs text-gray-400 mt-2">
+                                    Período aquisitivo: {fmtShort(p.inicioAquisitivo)} → {fmtShort(p.fimAquisitivo)}
+                                  </p>
+
                                   {/* Ferias in this period */}
                                   {p.ferias.length > 0 && (
                                     <div className="mt-3 pt-3 border-t border-gray-100">
@@ -342,6 +355,16 @@ export function FeriasContent() {
                                             <span className="font-bold">{fr.diasCorridos}d</span>
                                             {fr.diasVendidos > 0 && (
                                               <span className="bg-amber-100 text-amber-700 px-1.5 py-0.5 rounded font-semibold">+{fr.diasVendidos}v</span>
+                                            )}
+                                            {fr.diasNoPeriodo !== fr.diasCorridos + fr.diasVendidos && (
+                                              <span className="bg-white/70 px-1.5 py-0.5 rounded" title="Parte destas férias foi descontada de outro período">
+                                                {fr.diasNoPeriodo}d deste período
+                                              </span>
+                                            )}
+                                            {fr.foraDoPrazo && (
+                                              <span className="inline-flex items-center gap-1 bg-yellow-100 text-yellow-800 border border-yellow-300 px-1.5 py-0.5 rounded font-semibold" title="Gozada depois do fim do prazo concessivo deste período">
+                                                <AlertTriangle size={11} /> fora do normal
+                                              </span>
                                             )}
                                             <span className="opacity-60">({fr.status.replace("_", " ")})</span>
                                           </div>
@@ -402,6 +425,9 @@ function HistoricoView({
   onRefresh: () => void;
   onAgendar: () => void;
 }) {
+  const [filterColaboradorId, setFilterColaboradorId] = useState("");
+  const [filterAno, setFilterAno] = useState("");
+
   async function updateStatus(id: string, status: string) {
     await fetch(`/api/ferias/${id}`, {
       method: "PUT",
@@ -417,16 +443,50 @@ function HistoricoView({
     onRefresh();
   }
 
+  const colaboradores = [...new Map(historico.map(f => [f.funcionarioId, f.funcionario.nome])).entries()]
+    .map(([id, nome]) => ({ id, nome }))
+    .sort((a, b) => a.nome.localeCompare(b.nome));
+
+  const anos = [...new Set(historico.map(f => new Date(f.dataInicio).getUTCFullYear()))]
+    .sort((a, b) => b - a);
+
+  const historicoFiltrado = historico.filter(f =>
+    (!filterColaboradorId || f.funcionarioId === filterColaboradorId) &&
+    (!filterAno || new Date(f.dataInicio).getUTCFullYear() === Number(filterAno))
+  );
+
   return (
     <div className="space-y-4">
-      <div className="flex justify-end">
+      <div className="flex flex-col sm:flex-row gap-3 sm:items-center sm:justify-between">
+        <div className="flex flex-col sm:flex-row gap-2 sm:items-center">
+          <Select value={filterColaboradorId} onChange={e => setFilterColaboradorId(e.target.value)} className="sm:w-56">
+            <option value="">Todos os colaboradores</option>
+            {colaboradores.map(c => (
+              <option key={c.id} value={c.id}>{c.nome}</option>
+            ))}
+          </Select>
+          <Select value={filterAno} onChange={e => setFilterAno(e.target.value)} className="sm:w-32">
+            <option value="">Todos os anos</option>
+            {anos.map(a => (
+              <option key={a} value={a}>{a}</option>
+            ))}
+          </Select>
+          {(filterColaboradorId || filterAno) && (
+            <button
+              className="text-xs text-gray-500 hover:text-gray-700 underline w-fit"
+              onClick={() => { setFilterColaboradorId(""); setFilterAno(""); }}
+            >
+              Limpar filtros
+            </button>
+          )}
+        </div>
         <Button onClick={onAgendar}><Plus size={16} /> Agendar Férias</Button>
       </div>
       <div className="bg-white rounded-xl border border-gray-100 shadow-sm overflow-hidden">
-        {historico.length === 0 ? (
+        {historicoFiltrado.length === 0 ? (
           <div className="p-12 text-center text-gray-400">
             <Umbrella size={40} className="mx-auto mb-3 text-gray-300" />
-            <p>Nenhuma férias registrada</p>
+            <p>{historico.length === 0 ? "Nenhuma férias registrada" : "Nenhum registro para esse filtro"}</p>
           </div>
         ) : (
           <div className="overflow-x-auto">
@@ -443,7 +503,7 @@ function HistoricoView({
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-50">
-                {historico.map(f => {
+                {historicoFiltrado.map(f => {
                   const scfg = {
                     AGENDADA:     "bg-blue-100 text-blue-700",
                     EM_ANDAMENTO: "bg-orange-100 text-orange-700",
@@ -506,15 +566,35 @@ function HistoricoView({
 
 function AgendarModal({ funcionarioId, onSuccess, onClose }: { funcionarioId: string; onSuccess: () => void; onClose: () => void }) {
   const [funcionarios, setFuncionarios] = useState<Array<{ id: string; nome: string; matricula: string }>>([]);
-  const [form, setForm] = useState({ funcionarioId, dataInicio: "", dataFim: "", diasVendidos: 0, observacoes: "" });
+  const [form, setForm] = useState({ funcionarioId, dataInicio: "", dataFim: "", diasVendidos: 0, observacoes: "", periodoReferencia: "" });
   const [venderDias, setVenderDias] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [dias, setDias] = useState(0);
+  const [periodos, setPeriodos] = useState<PeriodoInfo[]>([]);
 
   useEffect(() => {
     fetch("/api/funcionarios?status=ATIVO").then(r => r.json()).then(setFuncionarios);
   }, []);
+
+  // Todos os períodos aquisitivos do colaborador, para escolher a referência das férias
+  useEffect(() => {
+    setPeriodos([]);
+    setForm(p => ({ ...p, periodoReferencia: "" }));
+    if (!form.funcionarioId) return;
+    fetch(`/api/ferias/periodos?funcionarioId=${form.funcionarioId}&todos=1`)
+      .then(r => r.json())
+      .then((rows: FuncionarioSituacao[]) => setPeriodos(rows[0]?.periodos ?? []))
+      .catch(() => setPeriodos([]));
+  }, [form.funcionarioId]);
+
+  const periodosComSaldo = periodos.filter(p => p.status !== "ADQUIRINDO" && p.diasSaldo > 0);
+  // Automático: o servidor desconta do período mais antigo com saldo (o mais vencido)
+  const periodoAlvo = form.periodoReferencia
+    ? periodos.find(p => p.numero === Number(form.periodoReferencia))
+    : periodosComSaldo[0];
+  const foraDoNormal = !!(periodoAlvo && form.dataInicio && new Date(form.dataInicio + "T12:00:00Z") > new Date(periodoAlvo.fimConcessivo));
+  const retroativo = !!form.dataFim && new Date(form.dataFim + "T23:59:59Z").getTime() < Date.now() - 86400000;
 
   useEffect(() => {
     if (form.dataInicio && form.dataFim) {
@@ -584,6 +664,45 @@ function AgendarModal({ funcionarioId, onSuccess, onClose }: { funcionarioId: st
             <p className="text-sm text-orange-600 font-semibold">{dias} dias corridos de descanso</p>
           )}
 
+          {/* Período de referência */}
+          {form.funcionarioId && (
+            <div>
+              <L c="Referente ao período aquisitivo" />
+              <Select value={form.periodoReferencia} onChange={e => setForm(p => ({ ...p, periodoReferencia: e.target.value }))}>
+                <option value="">
+                  Automático — descontar do mais vencido{periodosComSaldo[0] ? ` (${periodosComSaldo[0].label})` : ""}
+                </option>
+                {periodos.filter(p => p.status !== "ADQUIRINDO" || p.numero === periodos[periodos.length - 1]?.numero).map(p => (
+                  <option key={p.numero} value={p.numero}>
+                    {p.label} — saldo {p.diasSaldo}d{p.status === "VENCIDO" ? " · vencido" : p.status === "ADQUIRINDO" ? " · em aquisição" : ""}
+                  </option>
+                ))}
+              </Select>
+              {periodoAlvo && (
+                <p className="text-xs text-gray-500 mt-1">
+                  {periodoAlvo.label}: prazo para conceder até {fmtShort(periodoAlvo.fimConcessivo)} · saldo {periodoAlvo.diasSaldo} dias
+                  {!form.periodoReferencia && dias + form.diasVendidos > periodoAlvo.diasSaldo && periodoAlvo.diasSaldo > 0 &&
+                    ` — o que passar do saldo desconta do período seguinte`}
+                </p>
+              )}
+            </div>
+          )}
+
+          {foraDoNormal && (
+            <div className="flex items-start gap-2 bg-yellow-50 border border-yellow-300 rounded-lg px-3 py-2 text-xs text-yellow-800">
+              <AlertTriangle size={14} className="shrink-0 mt-0.5" />
+              <span>
+                <strong>Fora do período normal:</strong> o prazo para conceder o {periodoAlvo?.label} venceu em {periodoAlvo && fmtShort(periodoAlvo.fimConcessivo)}.
+                Pode registrar normalmente — fica sinalizado. (CLT art. 137: férias concedidas após o prazo são devidas em dobro.)
+              </span>
+            </div>
+          )}
+          {retroativo && (
+            <p className="text-xs text-gray-500 bg-gray-50 border border-gray-200 rounded-lg px-3 py-2">
+              Registro retroativo — as férias já passaram, então entram como <strong>concluídas</strong> e os gestores não são notificados.
+            </p>
+          )}
+
           {/* Abono pecuniário */}
           <div className="border border-gray-100 rounded-xl p-4 space-y-3 bg-gray-50">
             <label className="flex items-center gap-3 cursor-pointer">
@@ -634,7 +753,7 @@ function AgendarModal({ funcionarioId, onSuccess, onClose }: { funcionarioId: st
           <div className="flex justify-end gap-3 pt-2 border-t">
             <Button type="button" variant="outline" onClick={onClose}>Cancelar</Button>
             <Button type="submit" disabled={saving}>
-              {saving && <Loader2 size={14} className="animate-spin" />} Agendar
+              {saving && <Loader2 size={14} className="animate-spin" />} {retroativo ? "Registrar" : "Agendar"}
             </Button>
           </div>
         </form>

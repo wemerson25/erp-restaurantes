@@ -18,8 +18,24 @@ interface Registro {
   saida?: string;
   horasTrabalhadas?: number;
   horasExtras?: number;
+  horasNormais?: number;
+  horasFaltas?: number;
+  horasNoturnas?: number;
+  horasExtraNoturnas?: number;
+  carga?: number | null;
+  dsr?: number | null;
+  ajuste?: number | null;
   ocorrencia?: string;
   justificativa?: string;
+}
+
+function fmtHM(h?: number | null): string {
+  if (h == null) return "—";
+  const sign = h < 0 ? "-" : "";
+  const abs = Math.abs(h);
+  const hh = Math.floor(abs);
+  const mm = Math.round((abs - hh) * 60);
+  return `${sign}${hh}:${String(mm).padStart(2, "0")}`;
 }
 
 interface Ausencia {
@@ -351,16 +367,21 @@ export function ColaboradorView({ funcionarios, filterMonth }: Props) {
               <table className="w-full text-sm">
                 <thead>
                   <tr className="bg-gray-50 border-b border-gray-200">
-                    <th className="px-3 py-3 text-left font-semibold text-gray-600 w-24">Data</th>
-                    <th className="px-3 py-3 text-left font-semibold text-gray-600 w-12">Dia</th>
-                    <th className="px-3 py-3 text-left font-semibold text-gray-600">E1</th>
-                    <th className="px-3 py-3 text-left font-semibold text-gray-600">S1</th>
-                    <th className="px-3 py-3 text-left font-semibold text-gray-600">E2</th>
-                    <th className="px-3 py-3 text-left font-semibold text-gray-600">S2</th>
-                    <th className="px-3 py-3 text-left font-semibold text-gray-600">E3</th>
-                    <th className="px-3 py-3 text-left font-semibold text-gray-600">S3</th>
-                    <th className="px-3 py-3 text-left font-semibold text-gray-600">Horas</th>
-                    <th className="px-3 py-3 text-left font-semibold text-gray-600">Status</th>
+                    <th className="px-3 py-3 text-left font-semibold text-gray-600 w-24">Dia</th>
+                    <th className="px-3 py-3 text-left font-semibold text-gray-600">Ent. 1</th>
+                    <th className="px-3 py-3 text-left font-semibold text-gray-600">Saí. 1</th>
+                    <th className="px-3 py-3 text-left font-semibold text-gray-600">Ent. 2</th>
+                    <th className="px-3 py-3 text-left font-semibold text-gray-600">Saí. 2</th>
+                    <th className="px-3 py-3 text-left font-semibold text-gray-600">Ent. 3</th>
+                    <th className="px-3 py-3 text-left font-semibold text-gray-600">Saí. 3</th>
+                    <th className="px-3 py-3 text-right font-semibold text-blue-600">Normais</th>
+                    <th className="px-3 py-3 text-right font-semibold text-purple-600">ExNot</th>
+                    <th className="px-3 py-3 text-right font-semibold text-red-500">Faltas</th>
+                    <th className="px-3 py-3 text-right font-semibold text-indigo-600">Not.</th>
+                    <th className="px-3 py-3 text-right font-semibold text-gray-500">DSR</th>
+                    <th className="px-3 py-3 text-right font-semibold text-gray-600">Carga</th>
+                    <th className="px-3 py-3 text-right font-semibold text-orange-600">Extras</th>
+                    <th className="px-3 py-3 text-right font-semibold text-gray-500">Ajuste</th>
                     <th className="px-3 py-3" />
                   </tr>
                 </thead>
@@ -377,21 +398,29 @@ export function ColaboradorView({ funcionarios, filterMonth }: Props) {
                       const oc = r.ocorrencia ?? "NORMAL";
                       return (
                         <tr key={day} className={`${pontoRowClass[oc] ?? ""} hover:brightness-95 transition-all`}>
-                          <td className="px-3 py-2.5 font-mono text-xs text-gray-600">{dateFormatted}</td>
-                          <td className={`px-3 py-2.5 text-xs font-semibold ${isWeekend ? "text-blue-500" : "text-gray-500"}`}>{dayOfWeek}</td>
+                          <td className="px-3 py-2.5">
+                            <div className="flex items-center gap-1.5">
+                              <span className={`text-xs font-semibold ${isWeekend ? "text-blue-500" : "text-gray-500"}`}>{dayOfWeek}</span>
+                              <span className="font-mono text-xs text-gray-600">{dateFormatted}</span>
+                            </div>
+                            {oc !== "NORMAL" && (
+                              <Badge variant={pontoVariant[oc] ?? "secondary"} className="text-[10px] mt-0.5">{pontoOcorrLabel[oc] ?? oc}</Badge>
+                            )}
+                          </td>
                           <td className="px-3 py-2.5 font-mono text-gray-700">{fmt(r.entrada)}</td>
                           <td className="px-3 py-2.5 font-mono text-gray-400">{fmt(r.saida1)}</td>
                           <td className="px-3 py-2.5 font-mono text-gray-400">{fmt(r.entrada2)}</td>
                           <td className="px-3 py-2.5 font-mono text-gray-500">{fmt(r.saidaAlmoco)}</td>
                           <td className="px-3 py-2.5 font-mono text-gray-500">{fmt(r.retornoAlmoco)}</td>
                           <td className="px-3 py-2.5 font-mono text-gray-700">{fmt(r.saida)}</td>
-                          <td className="px-3 py-2.5 font-semibold text-gray-900">
-                            {r.horasTrabalhadas ? `${r.horasTrabalhadas.toFixed(1)}h` : "—"}
-                            {(r.horasExtras ?? 0) > 0 && <span className="text-blue-500 text-xs ml-1">(+{r.horasExtras?.toFixed(1)}h)</span>}
-                          </td>
-                          <td className="px-3 py-2.5">
-                            <Badge variant={pontoVariant[oc] ?? "secondary"} className="text-xs">{pontoOcorrLabel[oc] ?? oc}</Badge>
-                          </td>
+                          <td className="px-3 py-2.5 text-right font-mono text-blue-600">{fmtHM(r.horasNormais)}</td>
+                          <td className="px-3 py-2.5 text-right font-mono text-purple-600">{r.horasExtraNoturnas ? fmtHM(r.horasExtraNoturnas) : "—"}</td>
+                          <td className="px-3 py-2.5 text-right font-mono text-red-500">{r.horasFaltas ? fmtHM(r.horasFaltas) : "—"}</td>
+                          <td className="px-3 py-2.5 text-right font-mono text-indigo-600">{r.horasNoturnas ? fmtHM(r.horasNoturnas) : "—"}</td>
+                          <td className="px-3 py-2.5 text-right font-mono text-gray-500">{r.dsr ? fmtHM(r.dsr) : "—"}</td>
+                          <td className="px-3 py-2.5 text-right font-mono text-gray-600">{fmtHM(r.carga)}</td>
+                          <td className="px-3 py-2.5 text-right font-mono font-semibold text-orange-600">{r.horasExtras ? fmtHM(r.horasExtras) : "—"}</td>
+                          <td className="px-3 py-2.5 text-right font-mono text-gray-500">{r.ajuste ? fmtHM(r.ajuste) : "—"}</td>
                           <td className="px-3 py-2.5">
                             <button onClick={() => handleDeleteRegistro(r.id)} className="p-1 text-gray-300 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors" title="Excluir registro">
                               <Trash2 size={13} />
@@ -403,10 +432,13 @@ export function ColaboradorView({ funcionarios, filterMonth }: Props) {
                     if (info.kind === "ferias") {
                       return (
                         <tr key={day} className="bg-indigo-50 hover:bg-indigo-100 transition-all">
-                          <td className="px-3 py-2.5 font-mono text-xs text-gray-600">{dateFormatted}</td>
-                          <td className={`px-3 py-2.5 text-xs font-semibold ${isWeekend ? "text-blue-500" : "text-gray-500"}`}>{dayOfWeek}</td>
-                          <td colSpan={7} className="px-3 py-2.5 text-indigo-700 text-sm">Férias — {info.ferias.diasCorridos} dias corridos</td>
-                          <td className="px-3 py-2.5"><Badge variant="secondary" className="text-xs bg-indigo-100 text-indigo-700 border-0">Férias</Badge></td>
+                          <td className="px-3 py-2.5">
+                            <div className="flex items-center gap-1.5">
+                              <span className={`text-xs font-semibold ${isWeekend ? "text-blue-500" : "text-gray-500"}`}>{dayOfWeek}</span>
+                              <span className="font-mono text-xs text-gray-600">{dateFormatted}</span>
+                            </div>
+                          </td>
+                          <td colSpan={13} className="px-3 py-2.5 text-indigo-700 text-sm">Férias — {info.ferias.diasCorridos} dias corridos</td>
                           <td className="px-3 py-2.5" />
                         </tr>
                       );
@@ -415,22 +447,29 @@ export function ColaboradorView({ funcionarios, filterMonth }: Props) {
                       const a = info.ausencia;
                       return (
                         <tr key={day} className="bg-orange-50 hover:bg-orange-100 transition-all">
-                          <td className="px-3 py-2.5 font-mono text-xs text-gray-600">{dateFormatted}</td>
-                          <td className={`px-3 py-2.5 text-xs font-semibold ${isWeekend ? "text-blue-500" : "text-gray-500"}`}>{dayOfWeek}</td>
-                          <td colSpan={7} className="px-3 py-2.5 text-orange-800 text-sm">
+                          <td className="px-3 py-2.5">
+                            <div className="flex items-center gap-1.5">
+                              <span className={`text-xs font-semibold ${isWeekend ? "text-blue-500" : "text-gray-500"}`}>{dayOfWeek}</span>
+                              <span className="font-mono text-xs text-gray-600">{dateFormatted}</span>
+                            </div>
+                          </td>
+                          <td colSpan={13} className="px-3 py-2.5 text-orange-800 text-sm">
                             {ausenciaTipoLabel[a.tipo] ?? a.tipo}
                             {a.motivo && <span className="text-orange-600 text-xs ml-2">— {a.motivo}</span>}
                           </td>
-                          <td className="px-3 py-2.5"><Badge variant="warning" className="text-xs">Ausência</Badge></td>
                           <td className="px-3 py-2.5" />
                         </tr>
                       );
                     }
                     return (
                       <tr key={day} className={`${isWeekend ? "bg-gray-50/50" : ""} hover:bg-gray-50 transition-all`}>
-                        <td className="px-3 py-2.5 font-mono text-xs text-gray-400">{dateFormatted}</td>
-                        <td className={`px-3 py-2.5 text-xs font-semibold ${isWeekend ? "text-blue-400" : "text-gray-400"}`}>{dayOfWeek}</td>
-                        <td colSpan={8} className="px-3 py-2.5 text-gray-300 text-xs italic">Sem registro</td>
+                        <td className="px-3 py-2.5">
+                          <div className="flex items-center gap-1.5">
+                            <span className={`text-xs font-semibold ${isWeekend ? "text-blue-400" : "text-gray-400"}`}>{dayOfWeek}</span>
+                            <span className="font-mono text-xs text-gray-400">{dateFormatted}</span>
+                          </div>
+                        </td>
+                        <td colSpan={13} className="px-3 py-2.5 text-gray-300 text-xs italic">Sem registro</td>
                         <td className="px-3 py-2.5" />
                       </tr>
                     );

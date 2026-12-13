@@ -1,7 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getSession } from "@/lib/auth";
-import { detectOcorrencia, calcHoursFromPunches, getCargaDiaria } from "@/lib/schedule";
+import { detectOcorrencia, criarResolvedorHorario } from "@/lib/schedule";
+import { calcularDiaPonto } from "@/lib/ponto-calculo";
+import { criarVerificadorFeriadoLegal } from "@/lib/feriados";
+import { ensurePontoColumns } from "@/lib/ponto-setup";
 import * as XLSX from "xlsx";
 
 export const maxDuration = 60;
@@ -233,12 +236,17 @@ type PontoPayload = {
   saida: Date | null;
   horasTrabalhadas: number;
   horasExtras: number;
+  horasNormais: number;
+  horasFaltas: number;
+  horasNoturnas: number;
+  horasExtraNoturnas: number;
   ocorrencia: string;
 };
 
 export async function POST(req: NextRequest) {
   const session = await getSession();
   if (!session) return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
+  await ensurePontoColumns();
 
   const form = await req.formData();
   const file = form.get("file") as File | null;
@@ -259,10 +267,16 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Nenhum registro encontrado na planilha" }, { status: 400 });
   }
 
-  const funcionarios = await prisma.funcionario.findMany({
-    select: { id: true, nome: true, restaurante: { select: { nome: true } } },
-  });
+  const [funcionarios, feriados, horarioDias] = await Promise.all([
+    prisma.funcionario.findMany({
+      select: { id: true, nome: true, horarioTrabalhoId: true, restaurante: { select: { nome: true } } },
+    }),
+    prisma.feriado.findMany(),
+    prisma.horarioTrabalhoDia.findMany(),
+  ]);
   const byName = new Map(funcionarios.map((f) => [normalizeName(f.nome), f]));
+  const ehFeriado = criarVerificadorFeriadoLegal(feriados);
+  const resolverHorario = criarResolvedorHorario(horarioDias);
 
   function resolveFuncionario(nome: string) {
     const norm = normalizeName(nome);
@@ -293,7 +307,8 @@ export async function POST(req: NextRequest) {
       payloads.push({
         funcionarioId: funcionario.id, data: dataDate,
         entrada: null, saida1: null, entrada2: null, saidaAlmoco: null, retornoAlmoco: null, saida: null,
-        horasTrabalhadas: 0, horasExtras: 0, ocorrencia: "FOLGA",
+        horasTrabalhadas: 0, horasExtras: 0, horasNormais: 0, horasFaltas: 0, horasNoturnas: 0, horasExtraNoturnas: 0,
+        ocorrencia: "FOLGA",
       });
       continue;
     }
@@ -314,13 +329,22 @@ export async function POST(req: NextRequest) {
       saidaAlmoco = f.saidaAlmoco; retornoAlmoco = f.retornoAlmoco; saida = f.saida;
     }
 
-    const punches = [entrada, saida1, entrada2, saidaAlmoco, retornoAlmoco, saida].filter(Boolean) as Date[];
-    const horasTrabalhadas = calcHoursFromPunches(punches);
-    const carga = getCargaDiaria(funcionario.restaurante.nome, dataDate);
-    const horasExtras = Math.max(0, Math.round((horasTrabalhadas - carga) * 100) / 100);
-    const ocorrencia = detectOcorrencia(entrada ?? undefined, dataDate, horasTrabalhadas, funcionario.restaurante.nome);
+    const horario = resolverHorario(funcionario, dataDate);
+    const isFeriado = ehFeriado(dataDate);
+    const resultado = calcularDiaPonto(
+      { entrada, saida1, entrada2, saidaAlmoco, retornoAlmoco, saida },
+      horario,
+      { isFolga: false, isFeriado, isAtestado: false },
+    );
+    const ocorrencia = detectOcorrencia(entrada ?? undefined, dataDate, resultado.horasTrabalhadas, funcionario.restaurante.nome);
 
-    payloads.push({ funcionarioId: funcionario.id, data: dataDate, entrada, saida1, entrada2, saidaAlmoco, retornoAlmoco, saida, horasTrabalhadas, horasExtras, ocorrencia });
+    payloads.push({
+      funcionarioId: funcionario.id, data: dataDate, entrada, saida1, entrada2, saidaAlmoco, retornoAlmoco, saida,
+      horasTrabalhadas: resultado.horasTrabalhadas, horasExtras: resultado.horasExtras,
+      horasNormais: resultado.horasNormais, horasFaltas: resultado.horasFaltas,
+      horasNoturnas: resultado.horasNoturnas, horasExtraNoturnas: resultado.horasExtraNoturnas,
+      ocorrencia,
+    });
   }
 
   // ─── Phase 2: Batch DB operations for RegistroPonto ──────────────────────

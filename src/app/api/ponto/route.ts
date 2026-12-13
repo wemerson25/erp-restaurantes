@@ -1,11 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getSession } from "@/lib/auth";
-import { calcHoursFromPunches, detectOcorrencia, getCargaDiaria } from "@/lib/schedule";
+import { detectOcorrencia, getHorarioDoDia } from "@/lib/schedule";
+import { calcularDiaPonto } from "@/lib/ponto-calculo";
+import { criarVerificadorFeriadoLegal } from "@/lib/feriados";
+import { ensurePontoColumns } from "@/lib/ponto-setup";
 
 export async function GET(req: NextRequest) {
   const session = await getSession();
   if (!session) return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
+  await ensurePontoColumns();
 
   const { searchParams } = new URL(req.url);
   const funcionarioId = searchParams.get("funcionarioId");
@@ -38,6 +42,7 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   const session = await getSession();
   if (!session) return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
+  await ensurePontoColumns();
 
   const body = await req.json();
   const toDate = (v: unknown) => (v ? new Date(v as string) : null);
@@ -50,39 +55,65 @@ export async function POST(req: NextRequest) {
   const e3 = toDate(body.retornoAlmoco);
   const s3 = toDate(body.saida);
 
-  const punches = [e1, s1, e2, s2, e3, s3].filter((d): d is Date => d !== null);
-  const horasTrabalhadas = calcHoursFromPunches(punches);
-
   const funcionario = await prisma.funcionario.findUnique({
     where: { id: body.funcionarioId },
     select: { restaurante: { select: { nome: true } } },
   });
   const restauranteNome = funcionario?.restaurante?.nome ?? "";
-  const carga = getCargaDiaria(restauranteNome, dataDate);
-  const horasExtras = Math.max(0, Math.round((horasTrabalhadas - carga) * 100) / 100);
+
+  const [horario, feriados] = await Promise.all([
+    getHorarioDoDia(body.funcionarioId, dataDate),
+    prisma.feriado.findMany(),
+  ]);
+  const ehFeriado = criarVerificadorFeriadoLegal(feriados);
+
+  const isFolga = body.ocorrencia === "FOLGA";
+  const isAtestado = body.ocorrencia === "ATESTADO" || body.ocorrencia === "ATESTADO_MEDICO";
+  const isFeriado = ehFeriado(dataDate);
+
+  const resultado = calcularDiaPonto(
+    { entrada: e1, saida1: s1, entrada2: e2, saidaAlmoco: s2, retornoAlmoco: e3, saida: s3 },
+    horario,
+    { isFolga, isFeriado, isAtestado },
+  );
+
   const ocorrencia = body.ocorrencia && body.ocorrencia !== "NORMAL"
     ? body.ocorrencia
-    : detectOcorrencia(e1 ?? undefined, dataDate, horasTrabalhadas, restauranteNome);
+    : detectOcorrencia(e1 ?? undefined, dataDate, resultado.horasTrabalhadas, restauranteNome);
 
-  const registro = await prisma.registroPonto.create({
-    data: {
-      funcionarioId: body.funcionarioId,
-      data: dataDate,
-      entrada: e1,
-      saida1: s1,
-      entrada2: e2,
-      saidaAlmoco: s2,
-      retornoAlmoco: e3,
-      saida: s3,
-      horasTrabalhadas,
-      horasExtras,
-      ocorrencia,
-      justificativa: body.justificativa,
-    },
-    include: {
-      funcionario: { select: { nome: true, matricula: true } },
-    },
+  const payload = {
+    funcionarioId: body.funcionarioId,
+    data: dataDate,
+    entrada: e1,
+    saida1: s1,
+    entrada2: e2,
+    saidaAlmoco: s2,
+    retornoAlmoco: e3,
+    saida: s3,
+    horasTrabalhadas: resultado.horasTrabalhadas,
+    horasExtras: resultado.horasExtras,
+    horasNormais: resultado.horasNormais,
+    horasFaltas: resultado.horasFaltas,
+    horasNoturnas: resultado.horasNoturnas,
+    horasExtraNoturnas: resultado.horasExtraNoturnas,
+    ocorrencia,
+    justificativa: body.justificativa,
+  };
+
+  const existing = await prisma.registroPonto.findFirst({
+    where: { funcionarioId: body.funcionarioId, data: dataDate },
   });
+
+  const registro = existing
+    ? await prisma.registroPonto.update({
+        where: { id: existing.id },
+        data: payload,
+        include: { funcionario: { select: { nome: true, matricula: true } } },
+      })
+    : await prisma.registroPonto.create({
+        data: payload,
+        include: { funcionario: { select: { nome: true, matricula: true } } },
+      });
 
   return NextResponse.json(registro, { status: 201 });
 }

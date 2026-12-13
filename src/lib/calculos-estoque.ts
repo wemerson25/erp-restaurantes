@@ -33,10 +33,6 @@ export function calcularPedido(
   return { qtd, unidadeExibida: unidadeMedida };
 }
 
-export function calcularTrazerDeposito(metaSemanal: number, contagem: number, deposito: number): number {
-  return Math.max(0, Math.min(deposito, metaSemanal - contagem));
-}
-
 export function calcularUsoReal(h: { estoqueInicial: number; comprasDia: number; contagemFim: number }): number {
   return h.estoqueInicial + h.comprasDia - h.contagemFim;
 }

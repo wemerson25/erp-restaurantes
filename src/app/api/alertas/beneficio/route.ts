@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { getSession } from "@/lib/auth";
 import { sendWhatsAppText } from "@/lib/whatsapp";
 import { ensureBeneficioExtraTable } from "@/lib/beneficio-extra-setup";
+import { agruparFolgasExtra } from "@/lib/folga-extra-grupo";
 
 function fmtDate(d: Date | string) {
   return new Date(d).toLocaleDateString("pt-BR", { timeZone: "UTC" });
@@ -79,14 +80,21 @@ export async function POST(req: NextRequest) {
       linhas.push("");
     }
 
-    for (const fe of folgasExtra) {
-      linhas.push(`📌 *${fe.motivo}*`);
-      if (fe.status === "DISPONIVEL") {
-        linhas.push(`   ✅ *Disponível para uso*`);
-        if (fe.dataValidade) linhas.push(`   📅 Válido até *${fmtDate(fe.dataValidade)}*`);
+    for (const g of agruparFolgasExtra(folgasExtra.filter((fe) => fe.status !== "CANCELADA"))) {
+      const fe = g.itens[0];
+      linhas.push(`📌 *${g.motivo}*${g.total > 1 ? ` — ${g.total} folgas` : ""}`);
+      const disp = g.disponiveis.length;
+      if (disp > 0) {
+        linhas.push(g.total > 1
+          ? `   ✅ *${disp} de ${g.total} disponíve${disp > 1 ? "is" : "l"} para uso*`
+          : `   ✅ *Disponível para uso*`);
+        const validade = g.disponiveis.find((d) => d.dataValidade)?.dataValidade;
+        if (validade) linhas.push(`   📅 Válido até *${fmtDate(validade)}*`);
       } else {
-        linhas.push(`   ✅ Utilizado${fe.dataUso ? ` em *${fmtDate(fe.dataUso)}*` : ""}`);
+        linhas.push(`   ✅ ${g.total > 1 ? "Todas utilizadas" : "Utilizado"}`);
       }
+      const datasUso = g.usadas.map((u) => u.dataUso).filter((d): d is Date => !!d).sort((a, b) => +a - +b);
+      if (datasUso.length) linhas.push(`   🗓️ Usada${datasUso.length > 1 ? "s" : ""} em: ${datasUso.map((d) => fmtDate(d)).join(", ")}`);
       if (fe.observacoes) linhas.push(`   _${fe.observacoes}_`);
       linhas.push("");
     }

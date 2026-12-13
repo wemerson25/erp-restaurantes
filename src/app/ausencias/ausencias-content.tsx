@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
-import { Plus, Search, FileText, X, Pencil, Trash2, CheckCircle, Clock, XCircle, ChevronDown } from "lucide-react";
+import { Plus, Search, FileText, X, Pencil, Trash2, CheckCircle, Clock, XCircle, ChevronDown, Paperclip } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
@@ -17,6 +17,7 @@ interface Ausencia {
   descricao: string | null;
   status: string;
   observacoes: string | null;
+  temAnexo?: boolean;
   funcionario: {
     nome: string;
     matricula: string;
@@ -43,7 +44,7 @@ const STATUS_CONFIG: Record<string, { label: string; icon: React.ElementType; co
 };
 
 function fmt(d: string) {
-  return new Date(d).toLocaleDateString("pt-BR");
+  return new Date(d).toLocaleDateString("pt-BR", { timeZone: "UTC" });
 }
 
 export function AusenciasContent() {
@@ -176,6 +177,7 @@ export function AusenciasContent() {
                       <span className={cn("inline-flex text-xs px-2 py-0.5 rounded-full font-medium", tipo.color)}>
                         {tipo.label}
                       </span>
+                      {a.temAnexo && <Paperclip size={11} className="text-gray-400 mt-0.5" />}
                       <span className="text-xs text-gray-400 whitespace-nowrap">
                         {fmt(a.dataInicio)}{a.dataInicio !== a.dataFim ? ` → ${fmt(a.dataFim)}` : ""} · {a.diasAfastamento}d
                       </span>
@@ -217,6 +219,20 @@ export function AusenciasContent() {
                           <div className="sm:col-span-3">
                             <p className="text-xs text-gray-500 mb-0.5">Observações</p>
                             <p className="text-gray-800">{a.observacoes}</p>
+                          </div>
+                        )}
+                        {a.temAnexo && (
+                          <div>
+                            <p className="text-xs text-gray-500 mb-0.5">Anexo</p>
+                            <a
+                              href={`/api/ausencias/${a.id}/anexo`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1.5 text-xs text-blue-600 hover:text-blue-800 font-medium"
+                            >
+                              <Paperclip size={12} />
+                              Baixar documento
+                            </a>
                           </div>
                         )}
                       </div>

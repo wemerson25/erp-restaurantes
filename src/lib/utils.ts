@@ -12,30 +12,60 @@ export function formatCurrency(value: number): string {
   }).format(value);
 }
 
+// Campos como dataAdmissao/dataNascimento/dataInicio vêm de inputs "YYYY-MM-DD",
+// que o JS interpreta como meia-noite UTC. Sem forçar timeZone: "UTC" aqui, o
+// Intl formata no fuso local do navegador (ex.: America/Sao_Paulo, UTC-3) e
+// o dia "volta" 3h — exibindo o dia anterior ao que foi realmente cadastrado.
 export function formatDate(date: string | Date): string {
-  return new Intl.DateTimeFormat("pt-BR").format(new Date(date));
+  return new Intl.DateTimeFormat("pt-BR", { timeZone: "UTC" }).format(new Date(date));
 }
 
 export function formatCPF(cpf: string): string {
   return cpf.replace(/(\d{3})(\d{3})(\d{3})(\d{2})/, "$1.$2.$3-$4");
 }
 
-export function calcularINSS(salario: number): number {
-  if (salario <= 1518.0) return salario * 0.075;
-  if (salario <= 2793.88) return salario * 0.09;
-  if (salario <= 4190.83) return salario * 0.12;
-  if (salario <= 8157.41) return salario * 0.14;
-  return 8157.41 * 0.14;
+function round2(n: number): number {
+  return Math.round(n * 100) / 100;
 }
 
-export function calcularIRRF(baseCalculo: number): number {
-  if (baseCalculo <= 2259.2) return 0;
-  if (baseCalculo <= 2826.65) return baseCalculo * 0.075 - 169.44;
-  if (baseCalculo <= 3751.05) return baseCalculo * 0.15 - 381.44;
-  if (baseCalculo <= 4664.68) return baseCalculo * 0.225 - 662.77;
-  return baseCalculo * 0.275 - 896.0;
+// Tabela INSS 2026 — progressiva por faixa, com parcela a deduzir (método oficial:
+// alíquota da faixa aplicada sobre o teto dessa faixa, não sobre o salário inteiro).
+const INSS_TETO = 8475.55;
+
+export function calcularINSS(salario: number): number {
+  const base = Math.min(Math.max(0, salario), INSS_TETO);
+  if (base <= 1621.0) return round2(base * 0.075);
+  if (base <= 2902.84) return round2(base * 0.09 - 24.32);
+  if (base <= 4354.27) return round2(base * 0.12 - 111.4);
+  return round2(base * 0.14 - 198.49);
+}
+
+// Tabela IRRF 2026 (base = salário tributável já descontado o INSS e a dedução por
+// dependente), com o redutor da Lei 15.270/2025 aplicado por cima: isenta renda
+// tributável até R$5.000 e reduz progressivamente até R$7.350.
+const IRRF_DEDUCAO_DEPENDENTE = 189.59;
+
+export function calcularIRRF(baseCalculo: number, numeroDependentes = 0): number {
+  const base = Math.max(0, baseCalculo - IRRF_DEDUCAO_DEPENDENTE * numeroDependentes);
+
+  let imposto: number;
+  if (base <= 2428.8) imposto = 0;
+  else if (base <= 2826.65) imposto = base * 0.075 - 182.16;
+  else if (base <= 3751.05) imposto = base * 0.15 - 394.16;
+  else if (base <= 4664.68) imposto = base * 0.225 - 675.49;
+  else imposto = base * 0.275 - 908.73;
+  imposto = Math.max(0, imposto);
+
+  if (base <= 5000) {
+    imposto = 0;
+  } else if (base <= 7350) {
+    const redutor = 978.62 - 0.133145 * base;
+    imposto = Math.max(0, imposto - redutor);
+  }
+
+  return round2(imposto);
 }
 
 export function calcularFGTS(salarioBruto: number): number {
-  return salarioBruto * 0.08;
+  return round2(salarioBruto * 0.08);
 }

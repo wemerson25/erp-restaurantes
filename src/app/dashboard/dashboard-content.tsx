@@ -1,5 +1,6 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
 import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip,
   ResponsiveContainer, PieChart, Pie, Cell,
@@ -8,12 +9,21 @@ import {
 import {
   Users, Umbrella, TrendingUp, TrendingDown, Cake,
   AlarmClock, XCircle, FileText, ShieldAlert, Loader2,
-  AlertTriangle, Clock, Activity, BarChart2,
+  AlertTriangle, Clock, Activity, BarChart2, Trophy, CalendarClock, Stethoscope, Wallet,
 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { formatarTempoEmpresa } from "@/lib/tempo-empresa";
 
 const COLORS = ["#C41E2E", "#1A1A1A", "#E8293B", "#4B4B4B", "#9B1623", "#6B6B6B"];
 const MONTHS_PT = ["Janeiro","Fevereiro","Março","Abril","Maio","Junho","Julho","Agosto","Setembro","Outubro","Novembro","Dezembro"];
+
+function formatUltimoDiaTrabalho(dataFim: string | null) {
+  if (!dataFim) return null;
+  const d = new Date(dataFim + "T00:00:00Z");
+  const dia = d.getUTCDate();
+  const diaSemana = d.toLocaleDateString("pt-BR", { weekday: "long", timeZone: "UTC" });
+  return `dia ${dia}, ${diaSemana}`;
+}
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -40,13 +50,18 @@ interface RankingFilter {
   month: string;
 }
 
+interface RankingTempoItem extends RankingItem { restaurante: string }
+interface RestauranteSimples { id: string; nome: string }
+
 interface Aniversariante {
   id: string; nome: string; dia: number; mes: number;
   cargo: string; restaurante: string; isToday: boolean;
 }
 
 interface AdvancedData {
-  emExperiencia: { id: string; nome: string; restaurante: string; cargo: string; dataAdmissao: string; diasNaEmpresa: number; etapa: 1 | 2 | 3; etapaDias: 30 | 60 | 90; diasRestantes: number; alerta: "vencendo" | "normal" }[];
+  emExperiencia: { id: string; nome: string; restaurante: string; cargo: string; dataAdmissao: string; diasNaEmpresa: number; etapa: 1 | 2 | 3; etapaDias: 30 | 60 | 90; diasRestantes: number; dataAvaliacao: string; alerta: "vencendo" | "normal" }[];
+  emAvisoPrevio: { id: string; nome: string; restaurante: string; cargo: string; dataInicio: string; dataFim: string | null; diasRestantes: number }[];
+  ausentesAfastados: { id: string; funcionarioId: string; nome: string; restaurante: string; cargo: string; tipo: string; status: string; dataInicio: string; dataFim: string; diasRestantes: number }[];
   feriasVencendo: { id: string; nome: string; restaurante: string; diasAteVencer: number; periodoFim: string; prioridade: "alta" | "media" }[];
   feriasVencidas: { id: string; nome: string; restaurante: string; diasVencidas: number }[];
   horasExtrasMesAnterior: { id: string; nome: string; matricula: string; restaurante: string; cargo: string; totalHoras: number }[];
@@ -75,8 +90,9 @@ function AlertasRH({ data }: { data: AdvancedData }) {
   const vencendoAlta = data.feriasVencendo.filter((f) => f.prioridade === "alta");
   const vencendoMedia = data.feriasVencendo.filter((f) => f.prioridade === "media");
   const expVencendo = data.emExperiencia.filter((e) => e.alerta === "vencendo");
+  const avisosEncerrando = data.emAvisoPrevio.filter((a) => a.diasRestantes <= 7);
 
-  const hasAny = vencidas.length > 0 || vencendoAlta.length > 0 || vencendoMedia.length > 0 || expVencendo.length > 0;
+  const hasAny = vencidas.length > 0 || vencendoAlta.length > 0 || vencendoMedia.length > 0 || expVencendo.length > 0 || avisosEncerrando.length > 0;
   if (!hasAny) return null;
 
   return (
@@ -148,6 +164,27 @@ function AlertasRH({ data }: { data: AdvancedData }) {
                   <span className="text-orange-600 shrink-0">Aval. {f.etapaDias}d · {f.diasRestantes}d restantes · {f.restaurante}</span>
                 </li>
               ))}
+            </ul>
+          </div>
+        )}
+
+        {avisosEncerrando.length > 0 && (
+          <div>
+            <span className="inline-block bg-amber-100 text-amber-800 text-xs font-semibold px-2 py-0.5 rounded-full mb-2">
+              Aviso Prévio Encerrando ({avisosEncerrando.length})
+            </span>
+            <ul className="space-y-1">
+              {avisosEncerrando.slice(0, 6).map((f) => {
+                const ultimoDia = formatUltimoDiaTrabalho(f.dataFim);
+                return (
+                  <li key={f.id} className="flex items-center justify-between text-xs text-amber-800">
+                    <span className="font-medium truncate max-w-[60%]">{f.nome}</span>
+                    <span className="text-amber-700 shrink-0">
+                      {ultimoDia ? `Último dia de trabalho ${ultimoDia}` : `${f.diasRestantes} dias restantes`} · {f.restaurante}
+                    </span>
+                  </li>
+                );
+              })}
             </ul>
           </div>
         )}
@@ -236,11 +273,11 @@ function ExperienciaCard({ data }: { data: AdvancedData }) {
                                 <span className="shrink-0 text-[10px] font-bold px-1.5 py-0.5 rounded bg-red-100 text-red-600">⚠ vencendo</span>
                               )}
                             </div>
-                            <p className="text-xs text-gray-400 truncate">{f.restaurante} · {f.cargo}</p>
+                            <p className="text-xs text-gray-400 truncate">{f.restaurante} · {f.cargo} · Aval. {new Date(f.dataAvaliacao + "T00:00:00Z").toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" })}</p>
                           </div>
                           <div className="flex items-center gap-1.5 shrink-0">
                             <span className={`text-xs font-bold px-2 py-0.5 rounded-full ${isVencendo ? "bg-red-100 text-red-700" : badgeCls}`}>
-                              {f.diasRestantes}d
+                              Faltam {f.diasRestantes}d
                             </span>
                             <button
                               onClick={() => { setDemitindoId(isOpen ? null : f.id); setForm({ dataDemissao: "", tipoDemissao: "" }); }}
@@ -300,6 +337,243 @@ function ExperienciaCard({ data }: { data: AdvancedData }) {
               </div>
             );
           })
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
+// ─── AvisoPrevioCard ──────────────────────────────────────────────────────────
+
+function AvisoPrevioCard({ data }: { data: AdvancedData }) {
+  const items = data.emAvisoPrevio;
+  return (
+    <Card>
+      <CardHeader className="pb-3">
+        <CardTitle className="flex items-center justify-between text-base">
+          <div className="flex items-center gap-2">
+            <div className="w-8 h-8 bg-amber-100 rounded-lg flex items-center justify-center">
+              <CalendarClock size={16} className="text-amber-600" />
+            </div>
+            Cumprindo Aviso Prévio
+          </div>
+          <span className="bg-amber-100 text-amber-700 text-xs font-bold px-2 py-0.5 rounded-full">
+            {items.length}
+          </span>
+        </CardTitle>
+      </CardHeader>
+      <CardContent className="pt-0">
+        {items.length === 0 ? (
+          <p className="text-sm text-gray-400 italic py-4 text-center">Nenhum colaborador cumprindo aviso prévio</p>
+        ) : (
+          <ul className="space-y-3 max-h-72 overflow-y-auto pr-1">
+            {items.map((f) => {
+              const urgente = f.diasRestantes <= 7;
+              return (
+                <li key={f.id} className="flex items-center justify-between gap-2">
+                  <div className="min-w-0 flex-1">
+                    <Link href={`/funcionarios/${f.id}`} className="text-sm font-semibold text-gray-900 truncate hover:underline block">
+                      {f.nome}
+                    </Link>
+                    <p className="text-xs text-gray-400 truncate">
+                      {f.restaurante} · {f.cargo}
+                      {f.dataFim && ` · último dia ${new Date(f.dataFim + "T00:00:00Z").toLocaleDateString("pt-BR", { timeZone: "UTC" })}`}
+                    </p>
+                  </div>
+                  <span className={`shrink-0 text-xs font-bold px-2 py-0.5 rounded-full ${urgente ? "bg-red-100 text-red-700" : "bg-amber-100 text-amber-700"}`}>
+                    Faltam {f.diasRestantes}d
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
+// ─── AfastadosCard ────────────────────────────────────────────────────────────
+
+const TIPO_AFASTAMENTO_LABEL: Record<string, string> = {
+  ATESTADO_MEDICO:       "Atestado Médico",
+  ATESTADO_ACOMPANHANTE: "Atestado Acompanhante",
+  LICENCA_MEDICA:        "Licença Médica",
+  LICENCA_MATERNIDADE:   "Licença Maternidade",
+  LICENCA_PATERNIDADE:   "Licença Paternidade",
+  ACIDENTE_TRABALHO:     "Acidente de Trabalho",
+};
+
+function AfastadosCard({ data }: { data: AdvancedData }) {
+  const items = data.ausentesAfastados ?? [];
+  return (
+    <Card>
+      <CardHeader className="pb-3">
+        <CardTitle className="flex items-center justify-between text-base">
+          <div className="flex items-center gap-2">
+            <div className="w-8 h-8 bg-sky-100 rounded-lg flex items-center justify-center">
+              <Stethoscope size={16} className="text-sky-600" />
+            </div>
+            Ausentes por Atestado / Licença
+          </div>
+          <span className="bg-sky-100 text-sky-700 text-xs font-bold px-2 py-0.5 rounded-full">
+            {items.length}
+          </span>
+        </CardTitle>
+      </CardHeader>
+      <CardContent className="pt-0">
+        {items.length === 0 ? (
+          <p className="text-sm text-gray-400 italic py-4 text-center">Nenhum colaborador afastado hoje</p>
+        ) : (
+          <ul className="space-y-3 max-h-72 overflow-y-auto pr-1">
+            {items.map((a) => {
+              const retorno = new Date(a.dataFim + "T00:00:00Z");
+              retorno.setUTCDate(retorno.getUTCDate() + 1);
+              return (
+                <li key={a.id} className="flex items-center justify-between gap-2">
+                  <div className="min-w-0 flex-1">
+                    <Link href={`/funcionarios/${a.funcionarioId}`} className="text-sm font-semibold text-gray-900 truncate hover:underline block">
+                      {a.nome}
+                    </Link>
+                    <p className="text-xs text-gray-400 truncate">
+                      {TIPO_AFASTAMENTO_LABEL[a.tipo] ?? a.tipo}
+                      {a.status === "PENDENTE" && " (pendente)"} · {a.restaurante} · {a.cargo}
+                      {` · retorna ${retorno.toLocaleDateString("pt-BR", { timeZone: "UTC" })}`}
+                    </p>
+                  </div>
+                  <span className="shrink-0 text-xs font-bold px-2 py-0.5 rounded-full bg-sky-100 text-sky-700">
+                    {a.diasRestantes <= 1 ? "Volta amanhã" : `Faltam ${a.diasRestantes}d`}
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
+// ─── FolhaEstimadaCard ────────────────────────────────────────────────────────
+
+interface FolhaLoja {
+  restaurante: string; colaboradores: number; horistas: number; estimados: number;
+  emOutraUnidade: { nome: string; unidade: string }[];
+  salarios: number; horasExtras: number; dsr: number; bruto: number; indenizatorios: number;
+  salarioFamilia: number; fgts: number; provisoes: number; custoTotal: number; liquido: number;
+}
+interface FolhaEstimada {
+  competencia: string;
+  calendario: { diasNoMes: number; domingos: number; feriados: number; diasUteis: number };
+  porLoja: FolhaLoja[];
+  total: { colaboradores: number; bruto: number; fgts: number; salarioFamilia: number; indenizatorios: number; provisoes: number; custoTotal: number; liquido: number };
+}
+
+const brl = (v: number) => v.toLocaleString("pt-BR", { style: "currency", currency: "BRL", maximumFractionDigits: 0 });
+
+function FolhaEstimadaCard() {
+  const hoje = new Date();
+  const [competencia, setCompetencia] = useState(`${hoje.getFullYear()}-${String(hoje.getMonth() + 1).padStart(2, "0")}`);
+  const [data, setData] = useState<FolhaEstimada | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [erro, setErro] = useState("");
+
+  useEffect(() => {
+    let cancel = false;
+    setLoading(true); setErro("");
+    fetch(`/api/dashboard/folha-estimada?competencia=${competencia}`)
+      .then(async (r) => { const d = await r.json(); if (!r.ok) throw new Error(d.detail ?? d.error ?? "Erro"); return d; })
+      .then((d) => { if (!cancel) setData(d); })
+      .catch((e) => { if (!cancel) setErro(e instanceof Error ? e.message : "Erro ao calcular"); })
+      .finally(() => { if (!cancel) setLoading(false); });
+    return () => { cancel = true; };
+  }, [competencia]);
+
+  const algumEstimado = data?.porLoja.some((l) => l.estimados > 0);
+
+  return (
+    <Card>
+      <CardHeader className="pb-3">
+        <CardTitle className="flex items-center justify-between gap-3 flex-wrap text-base">
+          <div className="flex items-center gap-2">
+            <div className="w-8 h-8 bg-emerald-100 rounded-lg flex items-center justify-center">
+              <Wallet size={16} className="text-emerald-600" />
+            </div>
+            Folha de Pagamento Estimada por Empresa Contratante
+          </div>
+          <input
+            type="month"
+            value={competencia}
+            onChange={(e) => e.target.value && setCompetencia(e.target.value)}
+            className="text-sm font-normal border border-gray-200 rounded-lg px-2 py-1"
+          />
+        </CardTitle>
+        {data && (
+          <p className="text-xs text-gray-400">
+            {data.calendario.diasNoMes} dias · {data.calendario.diasUteis} dias úteis · {data.calendario.domingos} domingos · {data.calendario.feriados} feriado(s) fora do domingo
+          </p>
+        )}
+      </CardHeader>
+      <CardContent className="pt-0">
+        {loading ? (
+          <div className="flex justify-center py-6"><Loader2 size={18} className="animate-spin text-gray-400" /></div>
+        ) : erro ? (
+          <p className="text-sm text-red-600 py-4 text-center">{erro}</p>
+        ) : !data || data.porLoja.length === 0 ? (
+          <p className="text-sm text-gray-400 italic py-4 text-center">Nenhum colaborador na folha deste mês</p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="text-xs text-gray-500 border-b">
+                  <th className="text-left font-semibold py-2 pr-2">Loja</th>
+                  <th className="text-right font-semibold py-2 px-2">Colab.</th>
+                  <th className="text-right font-semibold py-2 px-2">Salários + DSR</th>
+                  <th className="text-right font-semibold py-2 px-2">H. extras</th>
+                  <th className="text-right font-semibold py-2 px-2" title="FGTS 8% + provisão de 13º e férias (+1/3) com FGTS">Encargos/provisões</th>
+                  <th className="text-right font-semibold py-2 px-2" title="Rubricas indenizatórias (pagas fora da base de INSS/FGTS)">Indenizatórios</th>
+                  <th className="text-right font-semibold py-2 pl-2">Custo total</th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.porLoja.map((l) => (
+                  <tr key={l.restaurante} className="border-b border-gray-50">
+                    <td className="py-2 pr-2">
+                      <span className="font-medium text-gray-900">{l.restaurante}</span>
+                      {l.horistas > 0 && <span className="block text-[11px] text-gray-400">{l.horistas} horista(s)</span>}
+                      {l.emOutraUnidade.length > 0 && (
+                        <span className="block text-[11px] text-gray-400">
+                          inclui {l.emOutraUnidade.map((o) => `${o.nome.split(" ")[0]} (trabalha em ${o.unidade})`).join(", ")}
+                        </span>
+                      )}
+                    </td>
+                    <td className="text-right py-2 px-2 text-gray-700">{l.colaboradores}</td>
+                    <td className="text-right py-2 px-2 text-gray-700">{brl(l.salarios + l.dsr)}</td>
+                    <td className="text-right py-2 px-2 text-gray-700">{brl(l.horasExtras)}</td>
+                    <td className="text-right py-2 px-2 text-gray-700">{brl(l.fgts + l.provisoes)}</td>
+                    <td className="text-right py-2 px-2 text-gray-700">{brl(l.indenizatorios)}</td>
+                    <td className="text-right py-2 pl-2 font-bold text-gray-900">{brl(l.custoTotal)}</td>
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot>
+                <tr className="font-semibold">
+                  <td className="py-2 pr-2">Total</td>
+                  <td className="text-right py-2 px-2">{data.total.colaboradores}</td>
+                  <td colSpan={4} className="text-right py-2 px-2 text-xs font-normal text-gray-400">
+                    bruto {brl(data.total.bruto)} · líquido aos colaboradores {brl(data.total.liquido)}
+                    {data.total.salarioFamilia > 0 && ` · salário-família ${brl(data.total.salarioFamilia)} (reembolsado pelo INSS, fora do custo)`}
+                  </td>
+                  <td className="text-right py-2 pl-2 text-emerald-700">{brl(data.total.custoTotal)}</td>
+                </tr>
+              </tfoot>
+            </table>
+            <p className="text-[11px] text-gray-400 mt-2">
+              Aproximado: considera salário (proporcional a admissões/desligamentos no mês), horistas pelas horas do ponto + DSR de domingos e feriados,
+              horas extras do ponto{algumEstimado ? " (sem ponto no mês ainda: usa a HE do mês anterior e as horas previstas do horário)" : ""},
+              rubricas, salário-família, FGTS e provisões de 13º/férias. Não inclui INSS patronal (empresas do Simples) nem vale-transporte/refeição não cadastrados como rubrica.
+            </p>
+          </div>
         )}
       </CardContent>
     </Card>
@@ -593,11 +867,13 @@ function StatCard({ title, value, sub, icon: Icon, color, trend }: {
 const MEDAL_COLORS = ["bg-red-600", "bg-orange-500", "bg-amber-400", "bg-gray-300", "bg-gray-200"];
 const MEDAL_TEXT   = ["text-white",  "text-white",    "text-white",   "text-gray-700", "text-gray-600"];
 
-function RankingColumn({ title, subtitle, icon: Icon, iconColor, items, emptyMsg }: {
+function RankingColumn({ title, subtitle, icon: Icon, iconColor, items, emptyMsg, formatCount }: {
   title: string; subtitle: string;
   icon: React.ElementType; iconColor: string;
   items: RankingItem[]; emptyMsg: string;
+  formatCount?: (count: number) => string;
 }) {
+  const fmt = formatCount ?? ((c: number) => `${c}x`);
   return (
     <div className="flex flex-col gap-3">
       <div className="flex items-center gap-2">
@@ -629,7 +905,7 @@ function RankingColumn({ title, subtitle, icon: Icon, iconColor, items, emptyMsg
                 </div>
               </div>
               <span className={`text-xs font-bold shrink-0 ${i === 0 ? "text-red-600" : "text-gray-500"}`}>
-                {item.count}x
+                {fmt(item.count)}
               </span>
             </li>
           ))}
@@ -740,6 +1016,10 @@ export function DashboardContent() {
     month: defaultLastMonth(),
   });
   const [advanced, setAdvanced] = useState<AdvancedData | null>(null);
+  const [tempoEmpresaRanking, setTempoEmpresaRanking] = useState<RankingTempoItem[]>([]);
+  const [tempoEmpresaLoading, setTempoEmpresaLoading] = useState(true);
+  const [tempoEmpresaRestauranteId, setTempoEmpresaRestauranteId] = useState("");
+  const [restaurantesList, setRestaurantesList] = useState<RestauranteSimples[]>([]);
 
   useEffect(() => {
     fetch("/api/dashboard")
@@ -748,6 +1028,23 @@ export function DashboardContent() {
       .catch(console.error)
       .finally(() => setLoading(false));
   }, []);
+
+  useEffect(() => {
+    fetch("/api/restaurantes")
+      .then((r) => r.json())
+      .then((d) => setRestaurantesList(Array.isArray(d) ? d.map((r: RestauranteSimples) => ({ id: r.id, nome: r.nome })) : []))
+      .catch(console.error);
+  }, []);
+
+  useEffect(() => {
+    setTempoEmpresaLoading(true);
+    const params = tempoEmpresaRestauranteId ? `?restauranteId=${tempoEmpresaRestauranteId}` : "";
+    fetch(`/api/dashboard/ranking-tempo-empresa${params}`)
+      .then((r) => r.json())
+      .then((d) => setTempoEmpresaRanking(d.ranking ?? []))
+      .catch(console.error)
+      .finally(() => setTempoEmpresaLoading(false));
+  }, [tempoEmpresaRestauranteId]);
 
   useEffect(() => {
     fetch("/api/dashboard/advanced")
@@ -828,9 +1125,11 @@ export function DashboardContent() {
         <SkeletonCard />
       )}
 
-      {/* Experiência + Horas Extras */}
+      {/* Experiência + Aviso Prévio + Horas Extras */}
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
         {advanced ? <ExperienciaCard data={advanced} /> : <SkeletonCard />}
+        {advanced ? <AvisoPrevioCard data={advanced} /> : <SkeletonCard />}
+        {advanced ? <AfastadosCard data={advanced} /> : <SkeletonCard />}
         {advanced ? <HorasExtrasCard data={advanced} /> : <SkeletonCard />}
       </div>
 
@@ -842,6 +1141,9 @@ export function DashboardContent() {
 
       {/* Comparativo Lojas */}
       {advanced ? <ComparativoLojas data={advanced} /> : <SkeletonCard />}
+
+      {/* Folha estimada por loja */}
+      <FolhaEstimadaCard />
 
       {/* Ranking */}
       <Card>
@@ -904,6 +1206,61 @@ export function DashboardContent() {
                 );
               })()}
             </div>
+          )}
+        </CardContent>
+      </Card>
+
+      {/* Ranking de Tempo de Empresa */}
+      <Card>
+        <CardHeader className="pb-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <CardTitle className="flex items-center gap-2">
+              <Trophy size={18} className="text-amber-500" />
+              Ranking de Tempo de Empresa
+            </CardTitle>
+            <div className="flex bg-gray-100 p-0.5 rounded-lg flex-wrap">
+              <button
+                onClick={() => setTempoEmpresaRestauranteId("")}
+                className={`px-3 py-1 text-xs font-medium rounded-md transition-all ${tempoEmpresaRestauranteId === "" ? "bg-white shadow-sm text-gray-900" : "text-gray-500 hover:text-gray-700"}`}
+              >
+                Geral
+              </button>
+              {restaurantesList.map((r) => (
+                <button
+                  key={r.id}
+                  onClick={() => setTempoEmpresaRestauranteId(r.id)}
+                  className={`px-3 py-1 text-xs font-medium rounded-md transition-all whitespace-nowrap ${tempoEmpresaRestauranteId === r.id ? "bg-white shadow-sm text-gray-900" : "text-gray-500 hover:text-gray-700"}`}
+                >
+                  {r.nome}
+                </button>
+              ))}
+            </div>
+          </div>
+        </CardHeader>
+        <CardContent>
+          {tempoEmpresaLoading ? (
+            <div className="flex items-center justify-center h-32">
+              <Loader2 size={20} className="animate-spin text-amber-500" />
+            </div>
+          ) : tempoEmpresaRanking.length === 0 ? (
+            <p className="text-xs text-gray-400 italic py-2">Nenhum funcionário ativo encontrado.</p>
+          ) : (
+            <ol className="space-y-2.5">
+              {tempoEmpresaRanking.map((item, i) => (
+                <li key={item.funcionarioId} className="flex items-center gap-3">
+                  <span className={`w-6 h-6 rounded-full text-xs font-bold flex items-center justify-center shrink-0 ${MEDAL_COLORS[i] ?? "bg-gray-100"} ${MEDAL_TEXT[i] ?? "text-gray-600"}`}>
+                    {i + 1}
+                  </span>
+                  <div className="flex-1 min-w-0">
+                    <p className="text-sm font-medium text-gray-800 truncate">{item.nome}</p>
+                    <p className="text-xs text-gray-400">{item.restaurante}</p>
+                  </div>
+                  <span className="text-xs font-bold text-gray-700 shrink-0">
+                    {formatarTempoEmpresa(new Date(Date.now() - item.count * 86400000))}
+                  </span>
+                </li>
+              ))}
+            </ol>
           )}
         </CardContent>
       </Card>

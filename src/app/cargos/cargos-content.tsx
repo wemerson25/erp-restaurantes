@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useState, useCallback } from "react";
-import { Plus, Loader2, ChefHat, Edit2, Users } from "lucide-react";
+import { Plus, Loader2, ChefHat, Edit2, Users, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -33,6 +33,7 @@ export function CargosContent() {
   const [editTarget, setEditTarget] = useState<Cargo | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   const [form, setForm] = useState({ nome: "", descricao: "", salarioBase: "", departamento: "" });
 
   const fetchCargos = useCallback(async () => {
@@ -66,6 +67,20 @@ export function CargosContent() {
   }
 
   const depts = [...new Set(cargos.map((c) => c.departamento))].sort();
+
+  async function handleDelete(c: Cargo) {
+    if (c._count.funcionarios > 0) {
+      alert(`Não é possível excluir: ${c._count.funcionarios} funcionário(s) vinculado(s) a este cargo.`);
+      return;
+    }
+    if (!confirm(`Excluir o cargo "${c.nome}"?`)) return;
+    setDeletingId(c.id);
+    try {
+      const res = await fetch(`/api/cargos/${c.id}`, { method: "DELETE" });
+      if (!res.ok) { alert((await res.json()).error ?? "Erro ao excluir"); return; }
+      fetchCargos();
+    } finally { setDeletingId(null); }
+  }
 
   return (
     <div className="space-y-4">
@@ -101,9 +116,19 @@ export function CargosContent() {
                             <p className="text-xs text-orange-600 font-medium">{formatCurrency(c.salarioBase)}/mês</p>
                           </div>
                         </div>
-                        <Button size="icon" variant="ghost" onClick={() => openEdit(c)}>
-                          <Edit2 size={13} />
-                        </Button>
+                        <div className="flex items-center gap-1">
+                          <Button size="icon" variant="ghost" onClick={() => openEdit(c)}>
+                            <Edit2 size={13} />
+                          </Button>
+                          <Button
+                            size="icon" variant="ghost"
+                            className="text-red-500 hover:text-red-600 hover:bg-red-50"
+                            disabled={deletingId === c.id}
+                            onClick={() => handleDelete(c)}
+                          >
+                            {deletingId === c.id ? <Loader2 size={13} className="animate-spin" /> : <Trash2 size={13} />}
+                          </Button>
+                        </div>
                       </div>
                       {c.descricao && <p className="text-xs text-gray-500 mb-2">{c.descricao}</p>}
                       <div className="flex items-center gap-1 text-xs text-gray-500">

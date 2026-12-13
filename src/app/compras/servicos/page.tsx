@@ -138,19 +138,21 @@ export default function ServicosPage() {
                 >
                   <ChevronDown size={16} className={`text-gray-400 flex-shrink-0 transition-transform ${expanded ? "rotate-180" : ""}`} />
                   <div className="flex-1 min-w-0">
-                    <p className="font-semibold text-gray-900 truncate">{r.titulo}</p>
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <p className="font-semibold text-gray-900 truncate">{r.titulo}</p>
+                      <span className={`text-xs px-2 py-0.5 rounded-full font-medium flex-shrink-0 ${sm.cls}`}>
+                        {sm.label}
+                      </span>
+                    </div>
                     <p className="text-xs text-gray-500 mt-0.5">
                       {r.solicitante} · {r.restaurante || "—"} · {new Date(r.createdAt).toLocaleDateString("pt-BR")}
                     </p>
                   </div>
-                  <span className="text-xs px-2 py-0.5 rounded-full font-medium bg-gray-100 text-gray-600 flex-shrink-0">
+                  <span className="hidden sm:inline-flex text-xs px-2 py-0.5 rounded-full font-medium bg-gray-100 text-gray-600 flex-shrink-0">
                     {CAT_LABEL[r.categoria] ?? r.categoria}
                   </span>
-                  <span className={`text-xs px-2 py-0.5 rounded-full font-medium flex-shrink-0 ${URGENCIA_COLOR[r.urgencia] ?? ""}`}>
+                  <span className={`hidden sm:inline-flex text-xs px-2 py-0.5 rounded-full font-medium flex-shrink-0 ${URGENCIA_COLOR[r.urgencia] ?? ""}`}>
                     {r.urgencia}
-                  </span>
-                  <span className={`text-xs px-2 py-0.5 rounded-full font-medium flex-shrink-0 ${sm.cls}`}>
-                    {sm.label}
                   </span>
                 </div>
 

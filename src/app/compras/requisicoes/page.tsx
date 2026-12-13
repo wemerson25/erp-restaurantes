@@ -142,16 +142,18 @@ export default function RequisicoesPage() {
                 >
                   <ChevronDown size={16} className={`text-gray-400 flex-shrink-0 transition-transform ${expanded ? "rotate-180" : ""}`} />
                   <div className="flex-1 min-w-0">
-                    <p className="font-semibold text-gray-900 truncate">{r.titulo}</p>
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <p className="font-semibold text-gray-900 truncate">{r.titulo}</p>
+                      <span className={`text-xs px-2 py-0.5 rounded-full font-medium flex-shrink-0 ${sm.cls}`}>
+                        {sm.label}
+                      </span>
+                    </div>
                     <p className="text-xs text-gray-500 mt-0.5">
                       {r.solicitante} · {r.restaurante || "—"} · {new Date(r.createdAt).toLocaleDateString("pt-BR")}
                     </p>
                   </div>
-                  <span className={`text-xs px-2 py-0.5 rounded-full font-medium flex-shrink-0 ${URGENCIA_COLOR[r.urgencia] ?? ""}`}>
+                  <span className={`hidden sm:inline-flex text-xs px-2 py-0.5 rounded-full font-medium flex-shrink-0 ${URGENCIA_COLOR[r.urgencia] ?? ""}`}>
                     {r.urgencia}
-                  </span>
-                  <span className={`text-xs px-2 py-0.5 rounded-full font-medium flex-shrink-0 ${sm.cls}`}>
-                    {sm.label}
                   </span>
                 </div>
 
@@ -257,18 +259,34 @@ export default function RequisicoesPage() {
                 </div>
                 <div className="space-y-2">
                   {form.itens.map((item, i) => (
-                    <div key={i} className="flex gap-2 items-start">
-                      <input className="flex-1 border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-                        placeholder="Nome do item" value={item.nome} onChange={(e) => updItem(i, "nome", e.target.value)} />
-                      <input type="number" className="w-20 border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-                        placeholder="Qtd" value={item.quantidade} onChange={(e) => updItem(i, "quantidade", Number(e.target.value))} />
-                      <input className="w-16 border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-                        placeholder="Un" value={item.unidade} onChange={(e) => updItem(i, "unidade", e.target.value)} />
-                      <input type="number" className="w-24 border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-                        placeholder="R$ est." value={item.precoEstimado ?? ""} onChange={(e) => updItem(i, "precoEstimado", Number(e.target.value))} />
-                      {form.itens.length > 1 && (
-                        <button onClick={() => rmItem(i)} className="mt-2 text-red-400 hover:text-red-600"><XCircle size={16} /></button>
-                      )}
+                    <div key={i} className="bg-gray-50 rounded-xl p-3 space-y-2 border border-gray-100">
+                      <div className="flex gap-2 items-center">
+                        <input
+                          className="flex-1 border border-gray-200 rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white"
+                          placeholder="Nome do item" value={item.nome} onChange={(e) => updItem(i, "nome", e.target.value)}
+                        />
+                        {form.itens.length > 1 && (
+                          <button onClick={() => rmItem(i)} className="flex-shrink-0 text-red-400 hover:text-red-600 p-1">
+                            <XCircle size={18} />
+                          </button>
+                        )}
+                      </div>
+                      <div className="flex gap-2">
+                        <input
+                          type="number" inputMode="decimal"
+                          className="w-20 border border-gray-200 rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white"
+                          placeholder="Qtd" value={item.quantidade} onChange={(e) => updItem(i, "quantidade", Number(e.target.value))}
+                        />
+                        <input
+                          className="w-16 border border-gray-200 rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white"
+                          placeholder="Un" value={item.unidade} onChange={(e) => updItem(i, "unidade", e.target.value)}
+                        />
+                        <input
+                          type="number" inputMode="decimal"
+                          className="flex-1 border border-gray-200 rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white"
+                          placeholder="R$ estimado" value={item.precoEstimado ?? ""} onChange={(e) => updItem(i, "precoEstimado", Number(e.target.value))}
+                        />
+                      </div>
                     </div>
                   ))}
                 </div>

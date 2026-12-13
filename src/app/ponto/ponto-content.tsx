@@ -3,6 +3,7 @@ import { useEffect, useState, useCallback, useRef } from "react";
 import { Plus, Loader2, Clock, Upload, CheckCircle2, AlertCircle, AlarmClock, Trash2, FileSpreadsheet, Download } from "lucide-react";
 import { ColaboradorView } from "./colaborador-view";
 import { HorasExtrasView } from "./horas-extras-view";
+import { HorariosContent } from "./horarios-content";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
@@ -76,7 +77,7 @@ export function PontoContent() {
     d.setMonth(d.getMonth() - 1);
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
   });
-  const [view, setView] = useState<"geral" | "colaborador" | "horas-extras">("colaborador");
+  const [view, setView] = useState<"geral" | "colaborador" | "horas-extras" | "horarios">("colaborador");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
 
@@ -122,8 +123,8 @@ export function PontoContent() {
   }, []);
 
   async function handleExcelImport(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    if (!file) return;
+    const files = Array.from(e.target.files ?? []);
+    if (files.length === 0) return;
     setExcelError("");
     setExcelResult(null);
     setExcelProgress(null);
@@ -138,18 +139,21 @@ export function PontoContent() {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const XLSX: any = (xlsxMod as any).default ?? xlsxMod;
 
-      const arrayBuffer = await file.arrayBuffer();
-      const wb = XLSX.read(new Uint8Array(arrayBuffer), { type: "array", cellDates: false });
-
-      // Parse every sheet and merge records
+      // Parse every file and every sheet and merge records — a folha da loja inteira pode vir
+      // num arquivo só (vários colaboradores por aba) ou em vários arquivos selecionados juntos.
       const sheetDebug: string[] = [];
-      const records = wb.SheetNames.flatMap((sheetName: string) => {
-        const ws = wb.Sheets[sheetName];
-        const rows = XLSX.utils.sheet_to_json(ws, { header: 1, defval: "" }) as unknown[][];
-        const parsed = parseExcelPonto(rows);
-        sheetDebug.push(`"${sheetName}": ${parsed.length}`);
-        return parsed;
-      });
+      const records: ReturnType<typeof parseExcelPonto> = [];
+      for (const file of files) {
+        const arrayBuffer = await file.arrayBuffer();
+        const wb = XLSX.read(new Uint8Array(arrayBuffer), { type: "array", cellDates: false });
+        for (const sheetName of wb.SheetNames as string[]) {
+          const ws = wb.Sheets[sheetName];
+          const rows = XLSX.utils.sheet_to_json(ws, { header: 1, defval: "" }) as unknown[][];
+          const parsed = parseExcelPonto(rows);
+          sheetDebug.push(`${files.length > 1 ? `${file.name} › ` : ""}"${sheetName}": ${parsed.length}`);
+          records.push(...parsed);
+        }
+      }
 
       if (records.length === 0) {
         setExcelError(`Nenhum registro encontrado. Abas: ${sheetDebug.join(", ") || "nenhuma"}`);
@@ -283,7 +287,7 @@ export function PontoContent() {
       {/* Tabs + Month filter */}
       <div className="flex flex-col sm:flex-row gap-3 items-start sm:items-center justify-between">
         <div className="flex gap-1 bg-gray-100 p-1 rounded-lg">
-          {(["geral", "colaborador", "horas-extras"] as const).map((v) => (
+          {(["geral", "colaborador", "horas-extras", "horarios"] as const).map((v) => (
             <button
               key={v}
               onClick={() => setView(v)}
@@ -291,21 +295,23 @@ export function PontoContent() {
                 view === v ? "bg-white shadow-sm text-gray-900" : "text-gray-500 hover:text-gray-700"
               }`}
             >
-              {v === "geral" ? "Visão Geral" : v === "colaborador" ? "Por Colaborador" : "Horas Extras"}
+              {v === "geral" ? "Visão Geral" : v === "colaborador" ? "Por Colaborador" : v === "horas-extras" ? "Horas Extras" : "Horários"}
             </button>
           ))}
         </div>
-        <div className="flex items-center gap-1">
-          <button onClick={() => changeMonth(-1)} className="p-2 rounded-lg hover:bg-gray-100 text-gray-500 hover:text-gray-800 transition-colors">&#8249;</button>
-          <input
-            type="month"
-            value={filterMonth}
-            onChange={(e) => setFilterMonth(e.target.value)}
-            className="flex h-9 rounded-lg border border-gray-200 bg-white px-3 py-1 text-sm text-gray-700 focus:outline-none focus:ring-2 focus:ring-red-600 focus:border-transparent transition-colors"
-          />
-          <button onClick={() => changeMonth(1)} className="p-2 rounded-lg hover:bg-gray-100 text-gray-500 hover:text-gray-800 transition-colors">&#8250;</button>
-          <span className="text-sm text-gray-500 ml-1 capitalize hidden sm:inline">{monthLabel}</span>
-        </div>
+        {view !== "horarios" && (
+          <div className="flex items-center gap-1">
+            <button onClick={() => changeMonth(-1)} className="p-2 rounded-lg hover:bg-gray-100 text-gray-500 hover:text-gray-800 transition-colors">&#8249;</button>
+            <input
+              type="month"
+              value={filterMonth}
+              onChange={(e) => setFilterMonth(e.target.value)}
+              className="flex h-9 rounded-lg border border-gray-200 bg-white px-3 py-1 text-sm text-gray-700 focus:outline-none focus:ring-2 focus:ring-red-600 focus:border-transparent transition-colors"
+            />
+            <button onClick={() => changeMonth(1)} className="p-2 rounded-lg hover:bg-gray-100 text-gray-500 hover:text-gray-800 transition-colors">&#8250;</button>
+            <span className="text-sm text-gray-500 ml-1 capitalize hidden sm:inline">{monthLabel}</span>
+          </div>
+        )}
       </div>
 
       {/* Colaborador view */}
@@ -316,6 +322,11 @@ export function PontoContent() {
       {/* Horas Extras view */}
       {view === "horas-extras" && (
         <HorasExtrasView filterMonth={filterMonth} />
+      )}
+
+      {/* Horários view */}
+      {view === "horarios" && (
+        <HorariosContent />
       )}
 
       {/* Geral view */}
@@ -555,7 +566,7 @@ export function PontoContent() {
               <div className="flex flex-col items-center gap-2 text-gray-400">
                 <FileSpreadsheet size={28} />
                 <span className="text-sm font-medium">Clique para selecionar o arquivo Excel</span>
-                <span className="text-xs">.xlsx ou .xls</span>
+                <span className="text-xs">.xlsx ou .xls · folha da loja inteira ou vários arquivos de uma vez</span>
               </div>
             )}
           </div>
@@ -563,6 +574,7 @@ export function PontoContent() {
             ref={excelInputRef}
             type="file"
             accept=".xlsx,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            multiple
             className="hidden"
             onChange={handleExcelImport}
             disabled={excelLoading}

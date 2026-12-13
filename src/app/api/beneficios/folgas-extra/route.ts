@@ -53,24 +53,30 @@ export async function POST(req: NextRequest) {
   try {
     await ensureBeneficioExtraTable();
 
-    const { funcionarioId, motivo, dataConcessao, dataValidade, observacoes } = await req.json();
+    const { funcionarioId, motivo, dataConcessao, dataValidade, observacoes, quantidadeDias } = await req.json();
 
     if (!funcionarioId || !motivo || !dataConcessao)
       return NextResponse.json({ error: "Campos obrigatórios: funcionarioId, motivo, dataConcessao" }, { status: 400 });
 
-    const id = randomUUID();
+    const qtd = Math.max(1, Math.min(30, Number(quantidadeDias) || 1));
     const now = new Date().toISOString();
+    const dataConcessaoIso = new Date(`${dataConcessao}T12:00:00Z`).toISOString();
+    const dataValidadeIso = dataValidade ? new Date(`${dataValidade}T12:00:00Z`).toISOString() : null;
 
-    await prisma.$executeRawUnsafe(
-      `INSERT INTO "FolgaBeneficioExtra" (id, funcionarioId, motivo, dataConcessao, dataValidade, status, observacoes, createdAt, updatedAt)
-       VALUES (?, ?, ?, ?, ?, 'DISPONIVEL', ?, ?, ?)`,
-      id, funcionarioId, motivo,
-      new Date(`${dataConcessao}T12:00:00Z`).toISOString(),
-      dataValidade ? new Date(`${dataValidade}T12:00:00Z`).toISOString() : null,
-      observacoes || null, now, now,
-    );
+    const ids: string[] = [];
+    for (let i = 0; i < qtd; i++) {
+      const id = randomUUID();
+      ids.push(id);
+      await prisma.$executeRawUnsafe(
+        `INSERT INTO "FolgaBeneficioExtra" (id, funcionarioId, motivo, dataConcessao, dataValidade, status, observacoes, createdAt, updatedAt)
+         VALUES (?, ?, ?, ?, ?, 'DISPONIVEL', ?, ?, ?)`,
+        id, funcionarioId, qtd > 1 ? `${motivo} (${i + 1}/${qtd})` : motivo,
+        dataConcessaoIso, dataValidadeIso,
+        observacoes || null, now, now,
+      );
+    }
 
-    return NextResponse.json({ id, ok: true }, { status: 201 });
+    return NextResponse.json({ ids, ok: true }, { status: 201 });
   } catch (e) {
     return NextResponse.json({ error: "Erro ao criar folga", detail: e instanceof Error ? e.message : String(e) }, { status: 500 });
   }

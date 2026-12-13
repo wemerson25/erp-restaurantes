@@ -17,21 +17,22 @@ model User {
 }
 
 model Restaurante {
-  id                   String                @id @default(cuid())
-  nome                 String
-  cnpj                 String                @unique
-  endereco             String
-  cidade               String
-  estado               String
-  telefone             String?
-  email                String?
-  ativo                Boolean               @default(true)
-  createdAt            DateTime              @default(now())
-  updatedAt            DateTime              @updatedAt
-  funcionarios         Funcionario[]
-  vagas                Vaga[]
-  schedules            Schedule[]
-  scheduleRequirements ScheduleRequirement[]
+  id                       String                @id @default(cuid())
+  nome                     String
+  cnpj                     String                @unique
+  endereco                 String
+  cidade                   String
+  estado                   String
+  telefone                 String?
+  email                    String?
+  ativo                    Boolean               @default(true)
+  createdAt                DateTime              @default(now())
+  updatedAt                DateTime              @updatedAt
+  funcionarios             Funcionario[]         @relation("FuncionarioTrabalho")
+  funcionariosContratacao  Funcionario[]         @relation("FuncionarioContratacao")
+  vagas                    Vaga[]
+  schedules                Schedule[]
+  scheduleRequirements     ScheduleRequirement[]
 }
 
 model Cargo {
@@ -43,6 +44,35 @@ model Cargo {
   funcionarios Funcionario[]
   createdAt    DateTime      @default(now())
   updatedAt    DateTime      @updatedAt
+}
+
+/// Horário de trabalho: até 3 intervalos por dia da semana + carga prevista.
+/// Espelha o cadastro de "Horários" do relógio de ponto (Secullum), pra que o
+/// cálculo de horas extras/faltas use a jornada real de cada colaborador.
+model HorarioTrabalho {
+  id           String                @id @default(cuid())
+  nome         String
+  descricao    String?
+  dias         HorarioTrabalhoDia[]
+  funcionarios Funcionario[]
+  createdAt    DateTime              @default(now())
+  updatedAt    DateTime              @updatedAt
+}
+
+model HorarioTrabalhoDia {
+  id              String          @id @default(cuid())
+  horarioId       String
+  diaSemana       Int             // 0=domingo .. 6=sábado
+  entrada1        String?         // "HH:MM"
+  saida1          String?
+  entrada2        String?
+  saida2          String?
+  entrada3        String?
+  saida3          String?
+  cargaMinutos    Int             @default(0)
+  horario         HorarioTrabalho @relation(fields: [horarioId], references: [id], onDelete: Cascade)
+
+  @@unique([horarioId, diaSemana])
 }
 
 model Funcionario {
@@ -63,17 +93,23 @@ model Funcionario {
   dataAdmissao   DateTime
   dataDemissao   DateTime?
   tipoDemissao   String?
+  senhaPortal    String?
   salario        Float
   tipoContrato   String           @default("CLT")
   status         String           @default("ATIVO")
+  desligamentoSnapshot String?
   turno          String           @default("MANHA")
   ctps           String?
   pisPassep      String?
   observacoes    String?
   restauranteId  String
+  restauranteContratacaoId String?
   cargoId        String
-  restaurante    Restaurante      @relation(fields: [restauranteId], references: [id])
+  horarioTrabalhoId String?
+  restaurante    Restaurante      @relation("FuncionarioTrabalho", fields: [restauranteId], references: [id])
+  restauranteContratacao Restaurante? @relation("FuncionarioContratacao", fields: [restauranteContratacaoId], references: [id])
   cargo          Cargo            @relation(fields: [cargoId], references: [id])
+  horarioTrabalho HorarioTrabalho? @relation(fields: [horarioTrabalhoId], references: [id])
   registrosPonto RegistroPonto[]
   ferias         Ferias[]
   folhas         FolhaPagamento[]
@@ -84,8 +120,40 @@ model Funcionario {
   schedules         Schedule[]
   setoresEscala     FuncionarioSetor[]
   folgasExtra       FolgaBeneficioExtra[]
+  transferencias    TransferenciaUnidade[]
+  componentesSalariais ComponenteSalarial[]
+  dependentes       Dependente[]
   createdAt      DateTime         @default(now())
   updatedAt      DateTime         @updatedAt
+}
+
+/// Rubrica salarial adicional (além do "Dias normais" = Funcionario.salario) — ex.:
+/// ajuda de custo, cargo de confiança, quebra de caixa. O tipo vem de um catálogo fixo
+/// (src/lib/rubricas-salariais.ts) que já define a natureza (salarial/indenizatória)
+/// conforme a CLT, pra não deixar a classificação livre pro usuário errar.
+model ComponenteSalarial {
+  id            String      @id @default(cuid())
+  funcionarioId String
+  tipo          String
+  valor         Float
+  natureza      String      // "SALARIAL" | "INDENIZATORIA"
+  observacoes   String?
+  ativo         Boolean     @default(true)
+  funcionario   Funcionario @relation(fields: [funcionarioId], references: [id])
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+}
+
+model TransferenciaUnidade {
+  id                  String      @id @default(cuid())
+  funcionarioId       String
+  restauranteOrigemId String
+  restauranteDestinoId String
+  tipo                String      @default("TRABALHO")
+  motivo              String?
+  data                DateTime    @default(now())
+  funcionario         Funcionario @relation(fields: [funcionarioId], references: [id])
+  createdAt           DateTime    @default(now())
 }
 
 model RegistroPonto {
@@ -100,6 +168,14 @@ model RegistroPonto {
   saida            DateTime?
   horasTrabalhadas Float?
   horasExtras      Float?
+  horasNormais     Float?
+  horasFaltas      Float?
+  horasNoturnas      Float?  // NOT — adicional noturno dentro da jornada normal
+  horasExtraNoturnas Float?  // EXNOT — adicional noturno dentro das horas extras
+  carga            Float?      // jornada prevista do dia (0 em folga/feriado)
+  dsr              Float?      // DSR — descanso semanal remunerado (só a partir do relatório importado, não calculado)
+  ajuste           Float?      // AJUSTE — ajuste manual do relógio, só a partir do relatório importado
+  origemImportacao String?     // "SECULLUM" quando os valores vieram prontos da planilha, sem recálculo
   ocorrencia       String?
   justificativa    String?
   funcionario      Funcionario @relation(fields: [funcionarioId], references: [id])
@@ -116,6 +192,9 @@ model Ferias {
   diasVendidos  Int         @default(0)
   status        String      @default("AGENDADA")
   observacoes   String?
+  lembrete30Enviado        Boolean @default(false)
+  lembretePagamentoEnviado Boolean @default(false)
+  periodoReferencia Int?   // nº do período aquisitivo escolhido no cadastro (null = desconta do mais vencido)
   funcionario   Funcionario @relation(fields: [funcionarioId], references: [id])
   createdAt     DateTime    @default(now())
   updatedAt     DateTime    @updatedAt
@@ -133,7 +212,10 @@ model FolhaPagamento {
   valorFGTS        Float       @default(0)
   outrosDescontos  Float       @default(0)
   outrosBeneficios Float       @default(0)
+  salarioFamilia   Float       @default(0)
   salarioLiquido   Float
+  tipo             String      @default("MENSAL") // MENSAL | DECIMO_1 | DECIMO_2 | RESCISAO
+  detalhes         String?     // JSON: rubricas (descrição, referência, provento, desconto)
   status           String      @default("PENDENTE")
   observacoes      String?
   funcionario      Funcionario @relation(fields: [funcionarioId], references: [id])
@@ -148,6 +230,7 @@ model Advertencia {
   motivo        String
   descricao     String
   data          DateTime
+  documento     String?     // JSON {nome,tipo,dados(base64)} do anexo, quando houver
   funcionario   Funcionario @relation(fields: [funcionarioId], references: [id])
   createdAt     DateTime    @default(now())
   updatedAt     DateTime    @updatedAt
@@ -295,4 +378,20 @@ model ScheduleRequirement {
   updatedAt          DateTime    @updatedAt
 
   @@unique([restauranteId, setor, turno])
+}
+
+// Dependentes do colaborador — base do salário-família (filho/enteado/tutelado até 13 anos,
+// ou inválido de qualquer idade) e da dedução de IRRF por dependente.
+model Dependente {
+  id             String      @id @default(cuid())
+  funcionarioId  String
+  nome           String
+  cpf            String?
+  dataNascimento DateTime
+  parentesco     String      @default("FILHO") // FILHO | ENTEADO | TUTELADO | CONJUGE | OUTRO
+  invalido       Boolean     @default(false)
+  deduzIrrf      Boolean     @default(true)
+  funcionario    Funcionario @relation(fields: [funcionarioId], references: [id])
+  createdAt      DateTime    @default(now())
+  updatedAt      DateTime    @updatedAt
 }

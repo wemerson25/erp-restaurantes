@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { getSession } from "@/lib/auth";
 import { ensureFuncionarioColumns } from "@/lib/funcionario-setup";
 import { dispararEvento } from "@/lib/notificacao-config";
+import { registrarAuditoria } from "@/lib/audit";
 
 export async function GET(req: NextRequest) {
   const session = await getSession();
@@ -22,8 +23,10 @@ export async function GET(req: NextRequest) {
         status ? { status } : {},
       ],
     },
+    omit: { senhaPortal: true },
     include: {
       restaurante: { select: { nome: true } },
+      restauranteContratacao: { select: { nome: true } },
       cargo: { select: { nome: true, departamento: true } },
     },
     orderBy: { nome: "asc" },
@@ -48,7 +51,9 @@ export async function POST(req: NextRequest) {
       dataNascimento: new Date(data.dataNascimento),
       dataAdmissao: new Date(data.dataAdmissao),
       salario: parseFloat(data.salario),
+      horarioTrabalhoId: data.horarioTrabalhoId || null,
     },
+    omit: { senhaPortal: true },
     include: {
       restaurante: { select: { nome: true } },
       cargo: { select: { nome: true } },
@@ -65,7 +70,8 @@ export async function POST(req: NextRequest) {
     `Data de admissão: *${admData}*`,
     `\n_RH — Grupo Ykedin_`,
   ].join("\n");
-  dispararEvento("ADMISSAO", admMsg).catch(() => {});
+  await dispararEvento("ADMISSAO", admMsg);
 
+  await registrarAuditoria({ usuario: session.name, funcionarioId: funcionario.id, entidade: "Funcionario", entidadeId: funcionario.id, acao: "CRIAR", resumo: `Admissão cadastrada — salário R$ ${funcionario.salario.toFixed(2)}` });
   return NextResponse.json(funcionario, { status: 201 });
 }

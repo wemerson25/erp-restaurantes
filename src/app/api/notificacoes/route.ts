@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getSession } from "@/lib/auth";
 import { ensureBeneficioExtraTable } from "@/lib/beneficio-extra-setup";
+import { ensureFeriasColumns } from "@/lib/ferias-setup";
 
 function addYears(date: Date, years: number) {
   const d = new Date(date);
@@ -29,6 +30,7 @@ export async function GET() {
 
   try {
     await ensureBeneficioExtraTable();
+    await ensureFeriasColumns();
 
     const today = new Date();
     today.setUTCHours(0, 0, 0, 0);

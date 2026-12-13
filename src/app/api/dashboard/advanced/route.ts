@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getSession } from "@/lib/auth";
+import { calcularAvisoPrevio } from "@/lib/aviso-previo";
 
 function daysBetween(a: Date, b: Date) {
   return Math.floor((b.getTime() - a.getTime()) / (1000 * 60 * 60 * 24));
@@ -40,12 +41,15 @@ export async function GET() {
       horasExtrasMesAnt,
     ] = await Promise.all([
       prisma.funcionario.findMany({
-        where: { status: "ATIVO" },
+        where: { status: { in: ["ATIVO", "AVISO_PREVIO"] } },
         select: {
           id: true,
           nome: true,
           matricula: true,
           dataAdmissao: true,
+          dataDemissao: true,
+          tipoDemissao: true,
+          status: true,
           restaurante: { select: { id: true, nome: true } },
           cargo: { select: { nome: true, departamento: true } },
         },
@@ -125,6 +129,8 @@ export async function GET() {
         const etapa: 1 | 2 | 3 = diasNaEmpresa < 30 ? 1 : diasNaEmpresa < 60 ? 2 : 3;
         const etapaDias: 30 | 60 | 90 = etapa === 1 ? 30 : etapa === 2 ? 60 : 90;
         const diasRestantes = etapaDias - diasNaEmpresa;
+        const dataAvaliacao = new Date(today);
+        dataAvaliacao.setUTCDate(dataAvaliacao.getUTCDate() + diasRestantes);
         return {
           id: f.id,
           nome: f.nome,
@@ -135,10 +141,74 @@ export async function GET() {
           etapa,
           etapaDias,
           diasRestantes,
+          dataAvaliacao: dataAvaliacao.toISOString().slice(0, 10),
           alerta: diasRestantes <= 7 ? "vencendo" as const : "normal" as const,
         };
       })
       .filter((x): x is NonNullable<typeof x> => x !== null)
+      .sort((a, b) => a.diasRestantes - b.diasRestantes);
+
+    // ── emAvisoPrevio ──────────────────────────────────────────────────────────
+    const emAvisoPrevio = funcionariosAtivos
+      .filter((f) => f.status === "AVISO_PREVIO" && f.dataDemissao && f.tipoDemissao)
+      .map((f) => {
+        const ap = calcularAvisoPrevio(f.dataAdmissao, f.dataDemissao!, f.tipoDemissao!);
+        const diasRestantes = ap.dataFim ? daysBetween(today, ap.dataFim) : 0;
+        return {
+          id: f.id,
+          nome: f.nome,
+          restaurante: f.restaurante.nome,
+          cargo: f.cargo.nome,
+          dataInicio: new Date(f.dataDemissao!).toISOString().slice(0, 10),
+          dataFim: ap.dataFim ? ap.dataFim.toISOString().slice(0, 10) : null,
+          diasRestantes: Math.max(diasRestantes, 0),
+        };
+      })
+      .sort((a, b) => a.diasRestantes - b.diasRestantes);
+
+    // ── ausentesAfastados (atestado / licença vigente hoje) ───────────────────
+    const ausenciasVigentes = await prisma.ausencia.findMany({
+      where: {
+        OR: [
+          { tipo: { startsWith: "ATESTADO" } },
+          { tipo: { startsWith: "LICENCA" } },
+          { tipo: "ACIDENTE_TRABALHO" },
+        ],
+        status: { not: "REPROVADO" },
+        dataInicio: { lte: today },
+        dataFim: { gte: today },
+        funcionario: { status: { not: "DEMITIDO" } },
+      },
+      select: {
+        id: true,
+        tipo: true,
+        status: true,
+        dataInicio: true,
+        dataFim: true,
+        funcionario: {
+          select: {
+            id: true,
+            nome: true,
+            restaurante: { select: { nome: true } },
+            cargo: { select: { nome: true } },
+          },
+        },
+      },
+    });
+    const ausentesAfastados = ausenciasVigentes
+      .map((a) => ({
+        id: a.id,
+        funcionarioId: a.funcionario.id,
+        nome: a.funcionario.nome,
+        restaurante: a.funcionario.restaurante.nome,
+        cargo: a.funcionario.cargo.nome,
+        tipo: a.tipo,
+        status: a.status,
+        dataInicio: new Date(a.dataInicio).toISOString().slice(0, 10),
+        dataFim: new Date(a.dataFim).toISOString().slice(0, 10),
+        // retorno = dia seguinte ao fim do afastamento
+        diasRestantes: Math.max(daysBetween(today, new Date(a.dataFim)) + 1, 0),
+      }))
       .sort((a, b) => a.diasRestantes - b.diasRestantes);
 
     // ── feriasVencendo / feriasVencidas ────────────────────────────────────────
@@ -355,6 +425,8 @@ export async function GET() {
 
     return NextResponse.json({
       emExperiencia,
+      emAvisoPrevio,
+      ausentesAfastados,
       feriasVencendo,
       feriasVencidas,
       horasExtrasMesAnterior,

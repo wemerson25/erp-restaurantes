@@ -1,10 +1,16 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getSession } from "@/lib/auth";
+import { registrarAuditoria } from "@/lib/audit";
+
+async function ensureAnexoColumn() {
+  try { await prisma.$executeRawUnsafe(`ALTER TABLE "Ausencia" ADD COLUMN anexo TEXT`); } catch { /* exists */ }
+}
 
 export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const session = await getSession();
   if (!session) return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
+  await ensureAnexoColumn();
 
   const { id } = await params;
 
@@ -41,6 +47,13 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
       },
     });
 
+    if (data.anexo === "REMOVER") {
+      await prisma.$executeRawUnsafe(`UPDATE "Ausencia" SET anexo=NULL WHERE id=?`, id);
+    } else if (data.anexo) {
+      await prisma.$executeRawUnsafe(`UPDATE "Ausencia" SET anexo=? WHERE id=?`, data.anexo, id);
+    }
+
+    await registrarAuditoria({ usuario: session.name, funcionarioId: ausencia.funcionarioId, entidade: "Ausencia", entidadeId: id, acao: "ALTERAR", resumo: `${ausencia.tipo} ${ausencia.dataInicio.toISOString().slice(0, 10)} a ${ausencia.dataFim.toISOString().slice(0, 10)} — ${ausencia.status}` });
     return NextResponse.json(ausencia);
   } catch (e: unknown) {
     const msg = e instanceof Error ? e.message : "Erro interno";
@@ -54,6 +67,7 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
   if (!session) return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
 
   const { id } = await params;
-  await prisma.ausencia.delete({ where: { id } });
+  const excluida = await prisma.ausencia.delete({ where: { id } });
+  await registrarAuditoria({ usuario: session.name, funcionarioId: excluida.funcionarioId, entidade: "Ausencia", entidadeId: id, acao: "EXCLUIR", resumo: `${excluida.tipo} de ${excluida.dataInicio.toISOString().slice(0, 10)} excluída` });
   return NextResponse.json({ ok: true });
 }

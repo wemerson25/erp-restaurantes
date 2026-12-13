@@ -8,7 +8,7 @@ import {
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
-type Responsavel = { id: string; nome: string; telefone: string; cargo: string | null };
+type Responsavel = { id: string; nome: string; telefone: string; cargo: string | null; login: string | null; senha: string | null; permissao: string | null; categorias: string | null };
 
 type ColKey = "PENDENTE" | "EM_ANDAMENTO" | "CONCLUIDO";
 
@@ -100,6 +100,7 @@ export default function ComprasKanban() {
   const [selected, setSelected]       = useState<KanbanItem | null>(null);
   const [showNovaTarefa, setShowNovaTarefa]     = useState(false);
   const [showResponsaveis, setShowResponsaveis] = useState(false);
+  const [mobileCol, setMobileCol]     = useState<ColKey>("PENDENTE");
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -155,6 +156,16 @@ export default function ComprasKanban() {
     await fetch(apiBase(item.tipo, item.id), { method: "DELETE" });
   };
 
+  const updatePrazo = async (item: KanbanItem, prazo: string | null) => {
+    setItems((prev) => prev.map((i) => i.id === item.id ? { ...i, prazo } : i));
+    if (selected?.id === item.id) setSelected((s) => s ? { ...s, prazo } : s);
+    await fetch(apiBase(item.tipo, item.id), {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ prazo }),
+    });
+  };
+
   const grouped = COLUMNS.reduce<Record<ColKey, KanbanItem[]>>(
     (acc, col) => {
       acc[col.key] = items.filter((i) => i.coluna === col.key);
@@ -193,49 +204,84 @@ export default function ComprasKanban() {
           <Loader2 size={24} className="animate-spin mr-2" /> Carregando...
         </div>
       ) : (
-        <div className="flex-1 overflow-x-auto p-4 sm:p-6">
-          <div className="flex gap-4 min-w-[720px] h-full items-start">
-            {COLUMNS.map((col) => {
-              const colItems = grouped[col.key];
-              return (
-                <div key={col.key} className="flex-1 min-w-[220px] flex flex-col gap-3">
-                  {/* Column header */}
-                  <div className={`bg-white rounded-xl border border-gray-200 border-t-4 ${col.headerColor} px-4 py-3 flex items-center justify-between`}>
-                    <span className="font-bold text-gray-800 text-sm">{col.label}</span>
-                    <span className="text-xs font-bold bg-gray-100 text-gray-600 px-2 py-0.5 rounded-full">{colItems.length}</span>
-                  </div>
+        <>
+          {/* ── Mobile: column tabs ── */}
+          <div className="sm:hidden flex border-b border-gray-200 bg-white sticky top-0 z-10">
+            {COLUMNS.map((col) => (
+              <button
+                key={col.key}
+                onClick={() => setMobileCol(col.key)}
+                className={`flex-1 py-3 text-xs font-semibold border-b-2 transition-colors flex items-center justify-center gap-1.5 ${
+                  mobileCol === col.key
+                    ? "border-violet-600 text-violet-700"
+                    : "border-transparent text-gray-500"
+                }`}
+              >
+                {col.label}
+                <span className={`inline-flex items-center justify-center w-5 h-5 rounded-full text-[10px] font-bold ${
+                  mobileCol === col.key ? "bg-violet-100 text-violet-700" : "bg-gray-100 text-gray-500"
+                }`}>
+                  {grouped[col.key].length}
+                </span>
+              </button>
+            ))}
+          </div>
 
-                  {/* Cards */}
-                  <div className="space-y-3">
-                    {colItems.map((item) => (
-                      <KanbanCard
-                        key={item.id}
-                        item={item}
-                        onMove={moveItem}
-                        onClick={() => setSelected(item)}
-                      />
-                    ))}
-                    {colItems.length === 0 && (
-                      <div className="bg-white/60 border-2 border-dashed border-gray-200 rounded-xl p-6 text-center text-gray-400 text-xs">
-                        Nenhum item
-                      </div>
+          {/* ── Mobile: single column ── */}
+          <div className="sm:hidden flex-1 p-4 space-y-3 overflow-y-auto">
+            {grouped[mobileCol].map((item) => (
+              <KanbanCard key={item.id} item={item} onMove={moveItem} onClick={() => setSelected(item)} />
+            ))}
+            {grouped[mobileCol].length === 0 && (
+              <div className="border-2 border-dashed border-gray-200 rounded-xl p-10 text-center text-gray-400 text-sm">
+                Nenhum item nesta coluna
+              </div>
+            )}
+            {mobileCol === "PENDENTE" && (
+              <button
+                onClick={() => setShowNovaTarefa(true)}
+                className="w-full flex items-center justify-center gap-1.5 py-3 rounded-xl border-2 border-dashed border-violet-200 text-violet-500 text-sm font-medium hover:border-violet-400 hover:bg-violet-50 transition-colors"
+              >
+                <Plus size={15} /> Nova tarefa
+              </button>
+            )}
+          </div>
+
+          {/* ── Desktop: 3 columns ── */}
+          <div className="hidden sm:flex flex-1 overflow-x-auto p-4 sm:p-6">
+            <div className="flex gap-4 min-w-[720px] h-full items-start w-full">
+              {COLUMNS.map((col) => {
+                const colItems = grouped[col.key];
+                return (
+                  <div key={col.key} className="flex-1 min-w-[220px] flex flex-col gap-3">
+                    <div className={`bg-white rounded-xl border border-gray-200 border-t-4 ${col.headerColor} px-4 py-3 flex items-center justify-between`}>
+                      <span className="font-bold text-gray-800 text-sm">{col.label}</span>
+                      <span className="text-xs font-bold bg-gray-100 text-gray-600 px-2 py-0.5 rounded-full">{colItems.length}</span>
+                    </div>
+                    <div className="space-y-3">
+                      {colItems.map((item) => (
+                        <KanbanCard key={item.id} item={item} onMove={moveItem} onClick={() => setSelected(item)} />
+                      ))}
+                      {colItems.length === 0 && (
+                        <div className="bg-white/60 border-2 border-dashed border-gray-200 rounded-xl p-6 text-center text-gray-400 text-xs">
+                          Nenhum item
+                        </div>
+                      )}
+                    </div>
+                    {col.key === "PENDENTE" && (
+                      <button
+                        onClick={() => setShowNovaTarefa(true)}
+                        className="flex items-center justify-center gap-1.5 py-2 rounded-xl border-2 border-dashed border-violet-200 text-violet-500 text-xs font-medium hover:border-violet-400 hover:bg-violet-50 transition-colors"
+                      >
+                        <Plus size={13} /> Nova tarefa
+                      </button>
                     )}
                   </div>
-
-                  {/* Quick add in PENDENTE */}
-                  {col.key === "PENDENTE" && (
-                    <button
-                      onClick={() => setShowNovaTarefa(true)}
-                      className="flex items-center justify-center gap-1.5 py-2 rounded-xl border-2 border-dashed border-violet-200 text-violet-500 text-xs font-medium hover:border-violet-400 hover:bg-violet-50 transition-colors"
-                    >
-                      <Plus size={13} /> Nova tarefa
-                    </button>
-                  )}
-                </div>
-              );
-            })}
+                );
+              })}
+            </div>
           </div>
-        </div>
+        </>
       )}
 
       {/* Detail panel */}
@@ -247,6 +293,7 @@ export default function ComprasKanban() {
           onMove={moveItem}
           onAssign={assignResponsavel}
           onDelete={deleteItem}
+          onPrazo={updatePrazo}
         />
       )}
 
@@ -337,13 +384,14 @@ function KanbanCard({ item, onMove, onClick }: {
 
 // ─── Detail Panel ─────────────────────────────────────────────────────────────
 
-function DetailPanel({ item, responsaveis, onClose, onMove, onAssign, onDelete }: {
+function DetailPanel({ item, responsaveis, onClose, onMove, onAssign, onDelete, onPrazo }: {
   item: KanbanItem;
   responsaveis: Responsavel[];
   onClose: () => void;
   onMove: (item: KanbanItem, dir: "next" | "prev") => void;
   onAssign: (item: KanbanItem, resp: Responsavel | null) => void;
   onDelete: (item: KanbanItem) => void;
+  onPrazo: (item: KanbanItem, prazo: string | null) => void;
 }) {
   const tipo = TIPO_CONFIG[item.tipo];
   const TipoIcon = tipo.icon;
@@ -377,17 +425,25 @@ function DetailPanel({ item, responsaveis, onClose, onMove, onAssign, onDelete }
             {item.descricao && <p className="text-sm text-gray-500 mt-1">{item.descricao}</p>}
           </div>
 
-          {(item.restaurante || item.prazo || item.categoria) && (
+          {(item.restaurante || item.categoria) && (
             <div className="flex flex-wrap gap-2 text-xs text-gray-500">
               {item.restaurante && <span className="bg-gray-100 px-2 py-1 rounded-lg">{item.restaurante}</span>}
               {item.categoria && <span className="bg-gray-100 px-2 py-1 rounded-lg">{item.categoria}</span>}
-              {item.prazo && (
-                <span className="bg-gray-100 px-2 py-1 rounded-lg flex items-center gap-1">
-                  <CalendarDays size={11} /> {item.prazo}
-                </span>
-              )}
             </div>
           )}
+
+          {/* Prazo editável */}
+          <div>
+            <label className="block text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2 flex items-center gap-1">
+              <CalendarDays size={11} /> Prazo
+            </label>
+            <input
+              type="date"
+              className="w-full border border-gray-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-violet-500"
+              value={item.prazo ?? ""}
+              onChange={(e) => onPrazo(item, e.target.value || null)}
+            />
+          </div>
 
           {/* Responsável assignment */}
           <div>
@@ -581,7 +637,7 @@ function ResponsaveisModal({ responsaveis, onClose, onRefresh }: {
   onClose: () => void;
   onRefresh: () => void;
 }) {
-  const [form, setForm] = useState({ nome: "", telefone: "", cargo: "" });
+  const [form, setForm] = useState({ nome: "", telefone: "", cargo: "", categorias: "" });
   const [editId, setEditId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const f = (k: string, v: string) => setForm((p) => ({ ...p, [k]: v }));
@@ -603,7 +659,7 @@ function ResponsaveisModal({ responsaveis, onClose, onRefresh }: {
       });
     }
     setSaving(false);
-    setForm({ nome: "", telefone: "", cargo: "" });
+    setForm({ nome: "", telefone: "", cargo: "", categorias: "" });
     setEditId(null);
     onRefresh();
   };
@@ -615,7 +671,7 @@ function ResponsaveisModal({ responsaveis, onClose, onRefresh }: {
   };
 
   const startEdit = (r: Responsavel) => {
-    setForm({ nome: r.nome, telefone: r.telefone, cargo: r.cargo ?? "" });
+    setForm({ nome: r.nome, telefone: r.telefone, cargo: r.cargo ?? "", categorias: r.categorias ?? "" });
     setEditId(r.id);
   };
 
@@ -659,10 +715,19 @@ function ResponsaveisModal({ responsaveis, onClose, onRefresh }: {
                 value={form.cargo} onChange={(e) => f("cargo", e.target.value)}
               />
             </div>
+            <div className="col-span-2">
+              <label className="block text-xs text-gray-500 mb-1">Fornecedores / categorias (WhatsApp)</label>
+              <input
+                className="w-full border border-gray-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-violet-500"
+                placeholder="Ex: PAPELARIA, CLORO E CIA"
+                value={form.categorias} onChange={(e) => f("categorias", e.target.value)}
+              />
+              <p className="text-xs text-gray-400 mt-1">Separe por vírgula · usado para envio de pedidos por WhatsApp</p>
+            </div>
           </div>
           <div className="flex gap-2">
             {editId && (
-              <button onClick={() => { setEditId(null); setForm({ nome: "", telefone: "", cargo: "" }); }}
+              <button onClick={() => { setEditId(null); setForm({ nome: "", telefone: "", cargo: "", categorias: "" }); }}
                 className="px-3 py-2 rounded-xl border border-gray-200 text-sm text-gray-500 hover:bg-gray-50 transition-colors">
                 Cancelar
               </button>
@@ -677,6 +742,11 @@ function ResponsaveisModal({ responsaveis, onClose, onRefresh }: {
             </button>
           </div>
         </div>
+
+        <p className="px-5 pt-3 text-xs text-gray-400">
+          Login, senha e nível de permissão agora são gerenciados em{" "}
+          <a href="/acessos" className="text-violet-600 font-medium hover:underline">Controle de Acesso</a>.
+        </p>
 
         {/* List */}
         <div className="divide-y divide-gray-50">
@@ -693,6 +763,9 @@ function ResponsaveisModal({ responsaveis, onClose, onRefresh }: {
                   {r.telefone && <span className="mr-2">{r.telefone}</span>}
                   {r.cargo && <span className="text-gray-300">· {r.cargo}</span>}
                 </p>
+                {r.login && (
+                  <p className="text-xs text-violet-500 font-mono mt-0.5">login: {r.login}</p>
+                )}
               </div>
               <div className="flex items-center gap-1">
                 <button onClick={() => startEdit(r)} className="p-1.5 rounded-lg text-blue-500 hover:bg-blue-50 transition-colors">

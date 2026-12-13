@@ -3,6 +3,30 @@
     {
       "path": "/api/compras/notificar-pendentes",
       "schedule": "0 12 * * *"
+    },
+    {
+      "path": "/api/cron/aniversarios",
+      "schedule": "0 * * * *"
+    },
+    {
+      "path": "/api/cron/ferias-lembretes",
+      "schedule": "0 13 * * *"
+    },
+    {
+      "path": "/api/cron/status-automatico",
+      "schedule": "0 8 * * *"
+    },
+    {
+      "path": "/api/cron/experiencia",
+      "schedule": "0 11 * * *"
+    },
+    {
+      "path": "/api/cron/exames",
+      "schedule": "10 11 * * *"
+    },
+    {
+      "path": "/api/cron/banco-horas",
+      "schedule": "20 11 * * 1"
     }
   ]
 }

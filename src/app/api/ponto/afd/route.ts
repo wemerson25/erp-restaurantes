@@ -1,7 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getSession } from "@/lib/auth";
-import { detectOcorrencia, calcHoursFromPunches, getCargaDiaria } from "@/lib/schedule";
+import { detectOcorrencia, criarResolvedorHorario } from "@/lib/schedule";
+import { calcularDiaPonto } from "@/lib/ponto-calculo";
+import { criarVerificadorFeriadoLegal } from "@/lib/feriados";
+import { ensurePontoColumns } from "@/lib/ponto-setup";
 
 interface Punch {
   pis: string;
@@ -47,6 +50,7 @@ function punchesToFields(punches: Date[]) {
 export async function POST(req: NextRequest) {
   const session = await getSession();
   if (!session) return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
+  await ensurePontoColumns();
 
   let text: string;
   const contentType = req.headers.get("content-type") ?? "";
@@ -72,11 +76,17 @@ export async function POST(req: NextRequest) {
   }
   for (const list of groups.values()) list.sort((a, b) => a.timestamp - b.timestamp);
 
-  const funcionarios = await prisma.funcionario.findMany({
-    where: { pisPassep: { not: null } },
-    select: { id: true, pisPassep: true, restaurante: { select: { nome: true } } },
-  });
+  const [funcionarios, feriados, horarioDias] = await Promise.all([
+    prisma.funcionario.findMany({
+      where: { pisPassep: { not: null } },
+      select: { id: true, pisPassep: true, horarioTrabalhoId: true, restaurante: { select: { nome: true } } },
+    }),
+    prisma.feriado.findMany(),
+    prisma.horarioTrabalhoDia.findMany(),
+  ]);
   const byPis = new Map(funcionarios.map((f) => [f.pisPassep!.replace(/\D/g, ""), f]));
+  const ehFeriado = criarVerificadorFeriadoLegal(feriados);
+  const resolverHorario = criarResolvedorHorario(horarioDias);
 
   let imported = 0;
   let updated = 0;
@@ -93,14 +103,24 @@ export async function POST(req: NextRequest) {
 
     const { entrada, saida1, entrada2, saidaAlmoco, retornoAlmoco, saida } = punchesToFields(paired);
 
-    const horasTrabalhadas = calcHoursFromPunches(paired);
     const dataDate = new Date(`${dateStr}T00:00:00`);
     const restauranteNome = funcionario.restaurante.nome;
-    const carga = getCargaDiaria(restauranteNome, dataDate);
-    const horasExtras = Math.max(0, Math.round((horasTrabalhadas - carga) * 100) / 100);
-    const ocorrencia = detectOcorrencia(entrada ?? undefined, dataDate, horasTrabalhadas, restauranteNome);
+    const horario = resolverHorario(funcionario, dataDate);
+    const isFeriado = ehFeriado(dataDate);
+    const resultado = calcularDiaPonto(
+      { entrada, saida1, entrada2, saidaAlmoco, retornoAlmoco, saida },
+      horario,
+      { isFolga: false, isFeriado, isAtestado: false },
+    );
+    const ocorrencia = detectOcorrencia(entrada ?? undefined, dataDate, resultado.horasTrabalhadas, restauranteNome);
 
-    const payload = { funcionarioId: funcionario.id, data: dataDate, entrada, saida1, entrada2, saidaAlmoco, retornoAlmoco, saida, horasTrabalhadas, horasExtras, ocorrencia };
+    const payload = {
+      funcionarioId: funcionario.id, data: dataDate, entrada, saida1, entrada2, saidaAlmoco, retornoAlmoco, saida,
+      horasTrabalhadas: resultado.horasTrabalhadas, horasExtras: resultado.horasExtras,
+      horasNormais: resultado.horasNormais, horasFaltas: resultado.horasFaltas,
+      horasNoturnas: resultado.horasNoturnas, horasExtraNoturnas: resultado.horasExtraNoturnas,
+      ocorrencia,
+    };
 
     const existing = await prisma.registroPonto.findFirst({
       where: { funcionarioId: funcionario.id, data: dataDate },

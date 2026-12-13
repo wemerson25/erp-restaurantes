@@ -49,5 +49,15 @@ export async function ensureEscalaTables() {
     )
   `);
 
+  // Turno fixo de cada colaborador na escala semanal (coluna "Turno"): ALMOCO | JANTAR | INTEGRAL
+  await prisma.$executeRawUnsafe(`
+    CREATE TABLE IF NOT EXISTS "FuncionarioTurnoPadrao" (
+      "funcionarioId" TEXT NOT NULL PRIMARY KEY,
+      "turno"         TEXT NOT NULL,
+      "updatedAt"     DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY ("funcionarioId") REFERENCES "Funcionario"("id") ON DELETE CASCADE
+    )
+  `);
+
   tablesReady = true;
 }

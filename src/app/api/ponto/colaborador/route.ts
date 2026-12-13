@@ -1,10 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getSession } from "@/lib/auth";
+import { ensureFeriasColumns } from "@/lib/ferias-setup";
+import { ensurePontoColumns } from "@/lib/ponto-setup";
 
 export async function GET(req: NextRequest) {
   const session = await getSession();
   if (!session) return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
+  await ensureFeriasColumns();
+  await ensurePontoColumns();
 
   const { searchParams } = new URL(req.url);
   const funcionarioId = searchParams.get("funcionarioId");

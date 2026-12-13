@@ -1,19 +1,28 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getSession } from "@/lib/auth";
-import { calcularINSS, calcularIRRF, calcularFGTS } from "@/lib/utils";
+import { calcularFolhaCompetencia } from "@/lib/folha-competencia";
+import { ensureFuncionarioColumns } from "@/lib/funcionario-setup";
+import { fmtHoras } from "@/lib/folha-calculo";
+import { creditarFolha } from "@/lib/banco-horas";
+import { registrarAuditoria } from "@/lib/audit";
 
 export async function GET(req: NextRequest) {
   const session = await getSession();
   if (!session) return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
+  await ensureFuncionarioColumns();
 
   const { searchParams } = new URL(req.url);
   const competencia = searchParams.get("competencia");
   const restauranteId = searchParams.get("restauranteId");
+  const tipos = searchParams.get("tipo")?.split(",").filter(Boolean);
+  const ano = searchParams.get("ano");
 
   const folhas = await prisma.folhaPagamento.findMany({
     where: {
       ...(competencia ? { competencia } : {}),
+      ...(ano ? { competencia: { startsWith: `${ano}-` } } : {}),
+      ...(tipos?.length ? { tipo: { in: tipos } } : {}),
       ...(restauranteId
         ? { funcionario: { restauranteId } }
         : {}),
@@ -37,64 +46,72 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   const session = await getSession();
   if (!session) return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
+  await ensureFuncionarioColumns();
 
   const { competencia, restauranteId } = await req.json();
+  if (!/^\d{4}-\d{2}$/.test(competencia ?? "")) {
+    return NextResponse.json({ error: "Competência inválida (use AAAA-MM)" }, { status: 400 });
+  }
 
-  const funcionarios = await prisma.funcionario.findMany({
-    where: {
-      status: "ATIVO",
-      ...(restauranteId ? { restauranteId } : {}),
-    },
+  // Horista: horas do ponto × valor/hora + DSR · Mensalista: salário (proporcional se admitido/demitido no mês).
+  // Ambos: + horas extras do ponto, rubricas, salário-família e dedução de IRRF por dependente.
+  // Inclui quem está de férias ou cumprindo aviso (antes só ATIVO entrava e eles ficavam sem folha).
+  // Quem tem o vínculo terminando DENTRO do mês recebe o saldo de salário na rescisão, não aqui.
+  const { itens: todos } = await calcularFolhaCompetencia(competencia, {
+    restauranteId, status: ["ATIVO", "FERIAS", "AVISO_PREVIO"], incluirDesligadosNoMes: true,
   });
+  const [y, m] = competencia.split("-").map(Number);
+  const fimMes = new Date(Date.UTC(y, m, 0));
+  const paraRescisao = todos.filter((it) => it.fimVinculo && it.fimVinculo <= fimMes);
+  const itens = todos.filter((it) => !paraRescisao.includes(it));
 
   const folhas = await Promise.all(
-    funcionarios.map(async (f) => {
+    itens.map(async (it) => {
       const existing = await prisma.folhaPagamento.findFirst({
-        where: { funcionarioId: f.id, competencia },
+        where: { funcionarioId: it.funcionarioId, competencia, tipo: "MENSAL" },
       });
       if (existing) return existing;
 
-      const pontos = await prisma.registroPonto.findMany({
-        where: {
-          funcionarioId: f.id,
-          data: {
-            gte: new Date(`${competencia}-01`),
-            lt: new Date(
-              new Date(`${competencia}-01`).setMonth(
-                new Date(`${competencia}-01`).getMonth() + 1
-              )
-            ),
-          },
-        },
-      });
+      const r = it.resultado;
+      const obs: string[] = [];
+      if (it.horasBanco > 0) obs.push(`${fmtHoras(it.horasBanco)} de HE 50% creditadas no banco de horas (não pagas)`);
+      if (it.horasPagasBanco > 0) obs.push(`${fmtHoras(it.horasPagasBanco)} do banco de horas pagas como HE 50%`);
+      const ddmm = (d: string) => d.slice(8, 10) + "/" + d.slice(5, 7);
+      if (it.diasFeriasNoMes > 0 && !r.horista) obs.push(`${it.diasFeriasNoMes} dia(s) de férias no mês (pagos no recibo de férias)`);
+      if (it.diasFalta.length) obs.push(`Faltas injustificadas descontadas: ${it.diasFalta.map(ddmm).join(", ")}`);
+      if (it.diasSemBatida.length) obs.push(`⚠ verificar — dias sem batida (não descontados): ${it.diasSemBatida.map(ddmm).join(", ")}`);
+      if (it.horasAtrasoPonto > 0) obs.push(`⚠ ${fmtHoras(it.horasAtrasoPonto)} de atraso/saída antecipada no ponto (não descontado)`);
+      if (r.horista) {
+        obs.push(`Horista: ${r.horasConsideradas}h × R$ ${r.valorHora.toFixed(2)} + DSR R$ ${r.dsr.toFixed(2)}`);
+        if (it.estimado) obs.push("sem ponto no mês — horas estimadas pelo horário de trabalho");
+        if (r.valorHoraDerivado) obs.push("⚠ cadastro com salário mensal: hora calculada como salário ÷ 220 — informe o valor da hora no cadastro");
+      }
+      if (r.salarioFamilia > 0) obs.push(`Salário-família R$ ${r.salarioFamilia.toFixed(2)}`);
 
-      const totalHorasExtras = pontos.reduce((acc, p) => acc + (p.horasExtras ?? 0), 0);
-      const valorHoraExtra = (f.salario / 220) * 1.5;
-      const valorHorasExtras = totalHorasExtras * valorHoraExtra;
-      const salarioBruto = f.salario + valorHorasExtras;
-
-      const descontoINSS = calcularINSS(salarioBruto);
-      const baseIRRF = salarioBruto - descontoINSS;
-      const descontoIRRF = calcularIRRF(baseIRRF);
-      const valorFGTS = calcularFGTS(salarioBruto);
-      const salarioLiquido = salarioBruto - descontoINSS - descontoIRRF;
-
+      if (it.horasBanco > 0) await creditarFolha(it.funcionarioId, competencia, it.horasBanco, session.name);
       return prisma.folhaPagamento.create({
         data: {
-          funcionarioId: f.id,
+          funcionarioId: it.funcionarioId,
           competencia,
-          salarioBruto,
-          horasExtras: totalHorasExtras,
-          valorHorasExtras,
-          descontoINSS,
-          descontoIRRF,
-          valorFGTS,
-          salarioLiquido,
+          salarioBruto: r.salarioBruto,
+          horasExtras: r.horasExtras,
+          valorHorasExtras: r.valorHorasExtras,
+          descontoINSS: r.descontoINSS,
+          descontoIRRF: r.descontoIRRF,
+          valorFGTS: r.valorFGTS,
+          outrosDescontos: r.descontoFaltas,
+          outrosBeneficios: it.totalIndenizatorio,
+          salarioFamilia: r.salarioFamilia,
+          salarioLiquido: r.salarioLiquido,
+          tipo: "MENSAL",
+          detalhes: JSON.stringify(r.rubricas),
           status: "PENDENTE",
+          observacoes: obs.length ? obs.join(" · ") : undefined,
         },
       });
     })
   );
 
-  return NextResponse.json({ geradas: folhas.length }, { status: 201 });
+  await registrarAuditoria({ usuario: session.name, entidade: "Folha", acao: "CRIAR", resumo: `Folha mensal ${competencia} gerada (${folhas.length} colaboradores)` });
+  return NextResponse.json({ geradas: folhas.length, paraRescisao: paraRescisao.map((it) => it.nome) }, { status: 201 });
 }

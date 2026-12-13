@@ -1,4 +1,3 @@
-import { prisma } from "./prisma";
 import bcrypt from "bcryptjs";
 import { cookies } from "next/headers";
 
@@ -7,6 +6,7 @@ export interface SessionUser {
   name: string;
   email: string;
   role: string;
+  pages?: string[];
 }
 
 export async function hashPassword(password: string): Promise<string> {
@@ -17,17 +17,17 @@ export async function verifyPassword(password: string, hash: string): Promise<bo
   return bcrypt.compare(password, hash);
 }
 
+// Reads the session cookie directly — no DB call.
+// Data is trusted as-is; stale role/pages take effect on next login.
 export async function getSession(): Promise<SessionUser | null> {
   const cookieStore = await cookies();
   const sessionCookie = cookieStore.get("session");
   if (!sessionCookie) return null;
-
   try {
     const decoded = Buffer.from(sessionCookie.value, "base64").toString("utf-8");
     const user = JSON.parse(decoded) as SessionUser;
-    const dbUser = await prisma.user.findUnique({ where: { id: user.id } });
-    if (!dbUser) return null;
-    return { id: dbUser.id, name: dbUser.name, email: dbUser.email, role: dbUser.role };
+    if (!user.id || !user.name || !user.role) return null;
+    return user;
   } catch {
     return null;
   }

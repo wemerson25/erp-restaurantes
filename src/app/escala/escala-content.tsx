@@ -1,5 +1,6 @@
 "use client";
-import { useEffect, useState, useCallback, useRef } from "react";
+import { Fragment, useEffect, useState, useCallback, useRef } from "react";
+import Link from "next/link";
 import {
   Loader2, CalendarRange, ChevronLeft, ChevronRight, Plus,
   AlertTriangle, Copy, Printer, Settings2, Users, X,
@@ -36,6 +37,14 @@ const AUSENCIA_LABEL: Record<string, string> = {
   FOLGA: "Folga", FOLGA_B: "F.Ben.", FERIAS: "Férias", ATESTADO: "Atest.", AUSENTE: "Ausente",
 };
 
+const SETOR_NOME: Record<string, string> = {
+  BAR: "Bar", ATENDIMENTO: "Atendimento", CAIXA: "Caixa", COZINHA: "Cozinha", SUSHIBAR: "Sushibar", DELIVERY: "Delivery",
+};
+
+const SETOR_SHORT: Record<string, string> = {
+  BAR: "BAR", ATENDIMENTO: "ATD", CAIXA: "CX", COZINHA: "COZ", SUSHIBAR: "SUB", DELIVERY: "DLV",
+};
+
 const DOW_SHORT  = ["Seg", "Ter", "Qua", "Qui", "Sex", "Sáb", "Dom"];
 const DOW_FULL   = ["Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado", "Domingo"];
 
@@ -60,12 +69,14 @@ interface ScheduleEntry {
 interface Alerta { tipo: string; mensagem: string }
 interface Funcionario { id: string; nome: string; cargo: { nome: string } | null }
 interface Restaurante { id: string; nome: string; ativo?: boolean }
+interface Feriado { id: string; nome: string; data: string; tipo: string; recorrente: boolean }
 interface EscalaData {
   schedules: ScheduleEntry[];
   alertas: Alerta[];
   funcionarios: Funcionario[];
   funcionarioSetores: { funcionarioId: string; setor: string }[];
   semanaInicio: string;
+  turnosPadrao?: Record<string, string>;
 }
 
 // ── helpers ──────────────────────────────────────────────────────────────────
@@ -85,6 +96,14 @@ function fmtShort(s: string) { const [,m,d] = s.split("-"); return `${d}/${m}`; 
 function weekDays(s: string) { return Array.from({ length: 7 }, (_, i) => addDays(s, i)); }
 function firstName(nome: string) { return nome.split(" ")[0]; }
 function fmtPrint(s: string) { const [y, m, d] = s.split("-"); return `${d}/${m}/${y}`; }
+function getFeriadoForDate(dateStr: string, feriados: Feriado[]): Feriado | undefined {
+  const [y, m, d] = dateStr.split("-").map(Number);
+  return feriados.find((f) => {
+    const fd = new Date(f.data);
+    const fm = fd.getUTCMonth() + 1, fdd = fd.getUTCDate(), fy = fd.getUTCFullYear();
+    return f.recorrente ? fm === m && fdd === d : fy === y && fm === m && fdd === d;
+  });
+}
 
 // ── main component ────────────────────────────────────────────────────────────
 
@@ -121,6 +140,9 @@ export function EscalaContent() {
   const [configOpen, setConfigOpen]       = useState(false);
   const [savingKey, setSavingKey]         = useState<string | null>(null);
 
+  const [viewMode, setViewMode] = useState<"setor" | "colaborador">("colaborador");
+  const [feriados, setFeriados] = useState<Feriado[]>([]);
+
   // Mobile
   const [mobileDay, setMobileDay] = useState(0);
 
@@ -152,6 +174,12 @@ export function EscalaContent() {
       });
   }, []);
 
+  useEffect(() => {
+    fetch("/api/feriados").then((r) => r.json()).then((list) => {
+      if (Array.isArray(list)) setFeriados(list);
+    }).catch(() => {});
+  }, []);
+
   // Sector visibility from localStorage
   useEffect(() => {
     if (!restauranteId) return;
@@ -169,21 +197,95 @@ export function EscalaContent() {
     });
   }
 
-  // Fetch escala
-  const fetchEscala = useCallback(async () => {
+  // Fetch escala. `silent`: atualiza sem trocar a tabela pelo carregando (depois de salvar algo).
+  const salvamentos = useRef(0); // conta gravações rápidas — uma busca silenciosa antiga não sobrescreve
+  const fetchEscala = useCallback(async (silent = false) => {
     if (!restauranteId) return;
-    setLoading(true); setLoadError("");
+    if (!silent) { setLoading(true); setLoadError(""); }
+    const marca = salvamentos.current;
     try {
       const res = await fetch(`/api/escala?semanaInicio=${semanaInicio}&restauranteId=${restauranteId}`);
       const json = await res.json();
-      if (!res.ok) { setLoadError(json.error ?? `Erro ${res.status}`); return; }
+      if (!res.ok) { if (!silent) setLoadError(json.error ?? `Erro ${res.status}`); return; }
+      if (silent && marca !== salvamentos.current) return;
       setData(json);
     } catch (e) {
-      setLoadError(e instanceof Error ? e.message : "Erro ao carregar");
-    } finally { setLoading(false); }
+      if (!silent) setLoadError(e instanceof Error ? e.message : "Erro ao carregar");
+    } finally { if (!silent) setLoading(false); }
   }, [restauranteId, semanaInicio]);
 
   useEffect(() => { fetchEscala(); }, [fetchEscala]);
+
+  // ── Seleção rápida (A / J / F) por colaborador e dia ──────────────────────
+  // Cada clique muda a célula na hora e é gravado em segundo plano, sem recarregar a tela.
+  type Desejo = { setor: string; turno: string }[];
+  const [rapidas, setRapidas] = useState<Record<string, Desejo>>({}); // "funcId|data" → como o dia deve ficar
+  const [salvarStatus, setSalvarStatus] = useState<"" | "pendente" | "salvando" | "salvo" | "erro">("");
+  const [salvarErro, setSalvarErro] = useState("");
+  const filaRapida = useRef(new Map<string, Desejo>());
+  const versaoRapida = useRef(new Map<string, number>());
+  const gravando = useRef(false);
+  const timerRapido = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const contexto = useRef({ restauranteId, semanaInicio });
+  useEffect(() => { contexto.current = { restauranteId, semanaInicio }; }, [restauranteId, semanaInicio]);
+
+  async function gravarFila() {
+    if (gravando.current) return;
+    gravando.current = true;
+    setSalvarStatus("salvando"); setSalvarErro("");
+    let falhou = false;
+    try {
+      while (filaRapida.current.size > 0) {
+        const lote = [...filaRapida.current.entries()];
+        filaRapida.current.clear();
+        const oks = await Promise.all(lote.map(async ([k, entradas]) => {
+          const [funcionarioId, dia, rest] = k.split("|");
+          const versao = versaoRapida.current.get(k);
+          const r = await fetch("/api/escala/dia", {
+            method: "PUT", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ funcionarioId, restauranteId: rest, data: dia, entradas }),
+          }).catch(() => null);
+          const j = await r?.json().catch(() => ({}));
+          if (!r?.ok) { setSalvarErro(`${fmtShort(dia)}: ${j?.detail ?? j?.error ?? "erro ao salvar"}`); return false; }
+          salvamentos.current++;
+          // aplica o que o servidor gravou e solta a alteração local se não mudou de novo
+          if (contexto.current.restauranteId === rest) {
+            setData((d) => d && ({
+              ...d,
+              schedules: [
+                ...d.schedules.filter((s) => !(s.funcionarioId === funcionarioId && s.data === dia)),
+                ...(j.entradas as ScheduleEntry[]),
+              ],
+            }));
+          }
+          if (versaoRapida.current.get(k) === versao && !filaRapida.current.has(k)) {
+            setRapidas((o) => { const n = { ...o }; delete n[k]; return n; });
+          }
+          return true;
+        }));
+        if (oks.includes(false)) { falhou = true; break; }
+      }
+    } finally { gravando.current = false; }
+    if (falhou) { setSalvarStatus("erro"); return; }
+    if (filaRapida.current.size > 0) { void gravarFila(); return; }
+    setSalvarStatus("salvo");
+    void fetchEscala(true); // atualiza os alertas sem piscar a tela
+  }
+
+  function aplicarDia(funcionarioId: string, dia: string, desejo: Desejo) {
+    const k = `${funcionarioId}|${dia}|${restauranteId}`;
+    setRapidas((o) => ({ ...o, [k]: desejo }));
+    filaRapida.current.set(k, desejo);
+    versaoRapida.current.set(k, (versaoRapida.current.get(k) ?? 0) + 1);
+    setSalvarStatus("pendente");
+    if (timerRapido.current) clearTimeout(timerRapido.current);
+    timerRapido.current = setTimeout(() => { void gravarFila(); }, 500);
+  }
+
+  function retentarFila() {
+    for (const [k, d] of Object.entries(rapidas)) filaRapida.current.set(k, d);
+    void gravarFila();
+  }
 
   // Derived maps
   const funcSetoresMap = new Map<string, Set<string>>();  // funcionarioId → Set<setor>
@@ -206,20 +308,143 @@ export function EscalaContent() {
 
   // Cell map: setor|date → entries[]
   const cellMap = new Map<string, ScheduleEntry[]>();
+  // Colaborador map: funcionarioId|date → entries[]
+  const funcDayMap = new Map<string, ScheduleEntry[]>();
   if (data) {
     for (const s of data.schedules) {
-      const key = `${s.setor}|${s.data}`;
-      const arr = cellMap.get(key); if (!arr) cellMap.set(key, [s]); else arr.push(s);
+      const ck = `${s.setor}|${s.data}`;
+      const ca = cellMap.get(ck); if (!ca) cellMap.set(ck, [s]); else ca.push(s);
+      const fk = `${s.funcionarioId}|${s.data}`;
+      const fa = funcDayMap.get(fk); if (!fa) funcDayMap.set(fk, [s]); else fa.push(s);
     }
   }
 
-  function openAdd(setor: string, date: string, turno = "ALMOCO") {
+  // Como o dia do colaborador está (com a alteração local, se houver)
+  function diaDe(funcionarioId: string, dia: string): ScheduleEntry[] {
+    const local = rapidas[`${funcionarioId}|${dia}|${restauranteId}`];
+    if (!local) return funcDayMap.get(`${funcionarioId}|${dia}`) ?? [];
+    return local.map((e, i) => ({ id: `local-${i}`, funcionarioId, funcionarioNome: "", data: dia, ...e }));
+  }
+
+  /** Setor em que o colaborador aparece na grade: o primeiro setor visível dele. */
+  function setorPrincipal(funcionarioId: string): string | null {
+    const meus = funcSetoresMap.get(funcionarioId);
+    if (!meus || meus.size === 0) return null;
+    return SETORES.find((s) => meus.has(s) && setoresAtivos.has(s)) ?? "";
+  }
+  function setorPadrao(funcionarioId: string) {
+    return setorPrincipal(funcionarioId) || [...(funcSetoresMap.get(funcionarioId) ?? [])][0] || (visibleSetores[0] ?? "ATENDIMENTO");
+  }
+
+  // ── Grade por colaborador: turno fixo + marcar folgas ─────────────────────
+  // Cada colaborador tem um turno fixo (coluna "Turno"). Nos dias, só se marca folga:
+  // dia de trabalho = lançamento no turno fixo; "F" = folga.
+  const [turnosLocais, setTurnosLocais] = useState<Record<string, string>>({});
+
+  /** Turno fixo do colaborador; sem cadastro, deduz da semana (almoço + jantar = dia inteiro). */
+  function turnoDe(funcionarioId: string): { turno: string; salvo: boolean } {
+    const t = turnosLocais[funcionarioId] ?? data?.turnosPadrao?.[funcionarioId];
+    if (t) return { turno: t, salvo: true };
+    let a = 0, j = 0;
+    for (const d of days) for (const e of diaDe(funcionarioId, d)) {
+      if (e.turno === "ALMOCO" || e.turno === "INTEGRAL") a++;
+      if (e.turno === "JANTAR" || e.turno === "INTEGRAL") j++;
+    }
+    return { turno: a && j ? "INTEGRAL" : a ? "ALMOCO" : j ? "JANTAR" : "INTEGRAL", salvo: false };
+  }
+
+  type EstadoDia = "trabalho" | "folga" | "aus" | "vazio";
+  function estadoDia(funcionarioId: string, dia: string): EstadoDia {
+    const es = diaDe(funcionarioId, dia);
+    if (es.some((e) => TURNOS_AUSENCIA.has(e.turno) && e.turno !== "FOLGA")) return "aus";
+    if (es.some((e) => e.turno === "FOLGA")) return "folga";
+    return es.length ? "trabalho" : "vazio";
+  }
+
+  function marcarTrabalho(funcionarioId: string, dia: string, turno = turnoDe(funcionarioId).turno) {
+    const setor = diaDe(funcionarioId, dia).find((e) => !TURNOS_AUSENCIA.has(e.turno))?.setor ?? setorPadrao(funcionarioId);
+    aplicarDia(funcionarioId, dia, [{ setor, turno }]);
+  }
+
+  /** Folga registrada em todos os setores visíveis do colaborador, como no modal. */
+  function marcarFolga(funcionarioId: string, dia: string) {
+    const meus = funcSetoresMap.get(funcionarioId);
+    const setores = meus && meus.size > 0 ? [...meus].filter((s) => setoresAtivos.has(s)) : [];
+    const alvo = setores.length ? setores : [setorPadrao(funcionarioId)];
+    aplicarDia(funcionarioId, dia, alvo.map((s) => ({ setor: s, turno: "FOLGA" })));
+  }
+
+  /** Clique no dia: trabalho ↔ folga. Numa semana ainda em branco, o dia clicado vira folga e
+   *  os outros dias em branco viram trabalho no turno fixo. */
+  function clicarDia(funcionarioId: string, dia: string) {
+    const fixo = turnoDe(funcionarioId);
+    if (!fixo.salvo) {
+      // primeira marcação: fixa o turno deduzido para as próximas semanas
+      setTurnosLocais((o) => ({ ...o, [funcionarioId]: fixo.turno }));
+      void fetch("/api/escala/turno-padrao", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ funcionarioId, turno: fixo.turno }),
+      }).catch(() => {});
+    }
+    const st = estadoDia(funcionarioId, dia);
+    if (st === "trabalho") marcarFolga(funcionarioId, dia);
+    else if (st === "folga") marcarTrabalho(funcionarioId, dia);
+    else if (st === "vazio") {
+      marcarFolga(funcionarioId, dia);
+      for (const d of days) if (d !== dia && estadoDia(funcionarioId, d) === "vazio") marcarTrabalho(funcionarioId, d);
+    }
+  }
+
+  async function mudarTurnoPadrao(funcionarioId: string, turno: string) {
+    setTurnosLocais((o) => ({ ...o, [funcionarioId]: turno }));
+    for (const d of days) if (estadoDia(funcionarioId, d) === "trabalho") marcarTrabalho(funcionarioId, d, turno);
+    const r = await fetch("/api/escala/turno-padrao", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ funcionarioId, turno }),
+    }).catch(() => null);
+    if (!r?.ok) setSalvarErro("Não foi possível salvar o turno fixo — tente de novo");
+  }
+
+  /** Dias sem nada lançado viram trabalho no turno fixo (para quem aparece na grade). */
+  function preencherVazios() {
+    for (const f of data?.funcionarios ?? []) {
+      if (setorPrincipal(f.id) === "") continue; // setor escondido
+      for (const d of days) if (estadoDia(f.id, d) === "vazio") marcarTrabalho(f.id, d);
+    }
+  }
+
+  /** Remove lançamentos (etiqueta com X) pela mesma fila rápida. */
+  function removerEntrada(funcionarioId: string, dia: string, remover: ScheduleEntry[]) {
+    const ids = new Set(remover.map((e) => e.id));
+    const atuais = diaDe(funcionarioId, dia);
+    aplicarDia(funcionarioId, dia, atuais.filter((e) => !ids.has(e.id)).map((e) => ({ setor: e.setor, turno: e.turno })));
+  }
+
+  /** Colaboradores agrupados pelo setor principal (setores visíveis, na ordem padrão). */
+  function gruposColaborador() {
+    const funcs = data?.funcionarios ?? [];
+    const grupos = visibleSetores.map((setor) => ({ setor, nome: SETOR_NOME[setor] ?? setor, funcs: funcs.filter((f) => setorPrincipal(f.id) === setor) }));
+    grupos.push({ setor: "_SEM", nome: "Sem setor definido", funcs: funcs.filter((f) => setorPrincipal(f.id) === null) });
+    return grupos.filter((g) => g.funcs.length > 0);
+  }
+
+  function propsCelula(funcionarioId: string, dia: string) {
+    return {
+      estado: estadoDia(funcionarioId, dia),
+      entries: diaDe(funcionarioId, dia),
+      turnoFixo: turnoDe(funcionarioId).turno,
+      setorGrupo: setorPrincipal(funcionarioId),
+      onClick: () => clicarDia(funcionarioId, dia),
+      onRemover: (es: ScheduleEntry[]) => removerEntrada(funcionarioId, dia, es),
+      onMais: () => openAdd(setorPadrao(funcionarioId), dia, turnoDe(funcionarioId).turno === "JANTAR" ? "JANTAR" : "ALMOCO", funcionarioId),
+    };
+  }
+
+  function openAdd(setor: string, date: string, turno = "ALMOCO", funcId?: string) {
     const funcs = funcsForSetor(setor);
     setAddSetor(setor);
     setAddDate(date);
     setAddTurno(turno);
     setAddTambemJantar(turno === "ALMOCO");
-    setAddFuncId(funcs[0]?.id ?? data?.funcionarios[0]?.id ?? "");
+    setAddFuncId(funcId ?? funcs[0]?.id ?? data?.funcionarios[0]?.id ?? "");
     setAddError("");
     setAddModal(true);
   }
@@ -261,13 +486,15 @@ export function EscalaContent() {
         }
       }
       setAddModal(false);
-      fetchEscala();
+      fetchEscala(true);
     } finally { setAddSaving(false); }
   }
 
   async function handleDelete(id: string) {
+    // tira da tela na hora; o servidor confirma em segundo plano
+    setData((d) => d && ({ ...d, schedules: d.schedules.filter((s) => s.id !== id) }));
     await fetch(`/api/escala/${id}`, { method: "DELETE" });
-    fetchEscala();
+    fetchEscala(true);
   }
 
   async function toggleFuncSetor(funcionarioId: string, setor: string, ativo: boolean) {
@@ -279,7 +506,7 @@ export function EscalaContent() {
       body: JSON.stringify({ funcionarioId, setor, ativo }),
     });
     setSavingKey(null);
-    fetchEscala();
+    fetchEscala(true);
   }
 
   function openDup() { setDupTarget(addDays(semanaInicio, 7)); setDupError(""); setDupModal(true); }
@@ -362,6 +589,15 @@ export function EscalaContent() {
           </button>
         </div>
 
+        <div className="flex items-center bg-white border border-gray-200 rounded-lg overflow-hidden text-xs">
+          <button onClick={() => setViewMode("setor")} className={`px-3 py-1.5 font-medium transition-colors ${viewMode === "setor" ? "bg-indigo-600 text-white" : "text-gray-600 hover:bg-gray-50"}`}>
+            Por Setor
+          </button>
+          <button onClick={() => setViewMode("colaborador")} className={`px-3 py-1.5 font-medium transition-colors ${viewMode === "colaborador" ? "bg-indigo-600 text-white" : "text-gray-600 hover:bg-gray-50"}`}>
+            Por Colaborador
+          </button>
+        </div>
+
         <div className="ml-auto flex flex-wrap gap-2">
           {/* Setores toggle */}
           <div className="relative" ref={setoresPanelRef}>
@@ -384,6 +620,9 @@ export function EscalaContent() {
           <Button variant="outline" size="sm" onClick={() => setConfigOpen((v) => !v)}>
             <Users size={14} /> Colaboradores
           </Button>
+          <Link href="/escala/atendimento" className="inline-flex items-center gap-1.5 h-8 rounded-md px-3 text-xs border border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 font-medium">
+            Atendimento &amp; limpeza
+          </Link>
           <Button variant="outline" size="sm" onClick={openDup}>
             <Copy size={14} /> Duplicar
           </Button>
@@ -405,6 +644,28 @@ export function EscalaContent() {
         </div>
       )}
 
+      {viewMode === "colaborador" && data && !loading && (
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs print:hidden">
+          <p className="text-gray-500 flex flex-wrap items-center gap-1.5">
+            Clique no dia para marcar ou tirar a
+            <span className="inline-flex items-center justify-center w-6 h-5 rounded bg-red-300 text-red-900 font-bold">F</span> folga.
+            Dia em branco = trabalha no turno da coluna &quot;Turno&quot;.
+            <span className="text-gray-400">· “+” (ao passar o mouse) para férias, atestado ou outro turno</span>
+            <button onClick={preencherVazios} className="ml-1 text-indigo-600 hover:underline font-medium">Completar dias sem lançamento</button>
+          </p>
+          <span className={`flex items-center gap-1 ${salvarStatus === "erro" ? "text-red-600" : salvarStatus === "salvo" ? "text-emerald-600" : "text-gray-400"}`}>
+            {(salvarStatus === "pendente" || salvarStatus === "salvando") && <Loader2 size={12} className="animate-spin" />}
+            {{ "": "", pendente: "salvando…", salvando: "salvando…", salvo: "tudo salvo", erro: "erro ao salvar" }[salvarStatus]}
+          </span>
+        </div>
+      )}
+      {salvarErro && (
+        <div className="flex items-center justify-between gap-2 bg-red-50 border border-red-200 rounded-lg px-3 py-2 text-xs text-red-700 print:hidden">
+          <span>{salvarErro}</span>
+          <Button size="sm" variant="outline" onClick={retentarFila}>Tentar de novo</Button>
+        </div>
+      )}
+
       {/* Grid card */}
       <Card className="overflow-hidden">
         {loading ? (
@@ -414,63 +675,179 @@ export function EscalaContent() {
         ) : loadError ? (
           <div className="flex flex-col items-center justify-center h-32 gap-2 text-sm text-red-500">
             <AlertTriangle size={20} /><span>{loadError}</span>
-            <button onClick={fetchEscala} className="text-xs text-gray-500 underline">Tentar novamente</button>
+            <button onClick={() => fetchEscala()} className="text-xs text-gray-500 underline">Tentar novamente</button>
           </div>
         ) : !data ? null : (
           <>
             {/* ── MOBILE ── */}
             <div className="sm:hidden">
               <div className="flex overflow-x-auto border-b border-gray-100">
-                {days.map((d, i) => (
-                  <button key={d} onClick={() => setMobileDay(i)}
-                    className={`flex-shrink-0 px-3 py-2 text-xs font-medium border-b-2 transition-colors
-                      ${mobileDay === i ? "border-indigo-500 text-indigo-700" : "border-transparent text-gray-500"}
-                      ${d === today ? "font-bold" : ""}`}>
-                    <div>{DOW_SHORT[i]}</div>
-                    <div className="text-[10px] text-gray-400 font-normal">{fmtShort(d)}</div>
-                  </button>
-                ))}
+                {days.map((d, i) => {
+                  const fer = getFeriadoForDate(d, feriados);
+                  return (
+                    <button key={d} onClick={() => setMobileDay(i)}
+                      className={`flex-shrink-0 px-3 py-2 text-xs font-medium border-b-2 transition-colors
+                        ${mobileDay === i ? "border-indigo-500 text-indigo-700" : "border-transparent text-gray-500"}
+                        ${d === today ? "font-bold" : ""}`}>
+                      <div className={fer ? "text-amber-700" : ""}>{DOW_SHORT[i]}</div>
+                      <div className="text-[10px] text-gray-400 font-normal">{fmtShort(d)}</div>
+                      {fer && <div className="text-[9px] text-amber-500">🎉</div>}
+                    </button>
+                  );
+                })}
               </div>
-              <div className="divide-y divide-gray-100">
-                {visibleSetores.map((setor) => (
-                  <div key={setor} className="p-3 space-y-2">
-                    <p className="text-xs font-bold text-gray-600 uppercase tracking-wider">{setor}</p>
-                    <GridCell setor={setor} date={days[mobileDay]} entries={cellMap.get(`${setor}|${days[mobileDay]}`) ?? []} onAdd={openAdd} onDelete={handleDelete} mobile />
+              {(() => {
+                const fer = getFeriadoForDate(days[mobileDay], feriados);
+                return fer ? (
+                  <div className="px-3 py-2 bg-amber-50 border-b border-amber-100 text-xs text-amber-700 font-medium flex items-center gap-1.5">
+                    🎉 <span>{fer.nome}</span>
+                    <span className="text-amber-400 font-normal text-[10px]">({fer.tipo})</span>
                   </div>
-                ))}
-              </div>
+                ) : null;
+              })()}
+              {viewMode === "setor" ? (
+                <div className="divide-y divide-gray-100">
+                  {visibleSetores.map((setor) => (
+                    <div key={setor} className="p-3 space-y-2">
+                      <p className="text-xs font-bold text-gray-600 uppercase tracking-wider">{setor}</p>
+                      <GridCell setor={setor} date={days[mobileDay]} entries={cellMap.get(`${setor}|${days[mobileDay]}`) ?? []} onAdd={openAdd} onDelete={handleDelete} mobile />
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div>
+                  {gruposColaborador().map((g) => (
+                    <div key={g.setor}>
+                      <p className="bg-gray-900 text-white text-center text-xs font-bold uppercase tracking-wider py-1.5">{g.nome}</p>
+                      <div className="divide-y divide-gray-100">
+                        {g.funcs.map((func) => {
+                          const dia = days[mobileDay];
+                          return (
+                            <div key={func.id} className="px-3 py-2 flex items-center gap-3">
+                              <div className="flex-1 min-w-0">
+                                <p className="text-xs font-semibold text-gray-900 uppercase truncate">{firstName(func.nome)}</p>
+                                <p className="text-[10px] text-gray-400">{TURNO_FIXO_LABEL[turnoDe(func.id).turno]}</p>
+                              </div>
+                              <div className="w-24 h-10 border border-gray-200 rounded-md overflow-hidden">
+                                <CelulaDia {...propsCelula(func.id, dia)} />
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
 
             {/* ── DESKTOP ── */}
+            {viewMode === "colaborador" && (
+              <div className="hidden sm:block overflow-x-auto">
+                <table className="w-full text-xs border-collapse">
+                  <thead>
+                    <tr>
+                      <th className="border border-gray-300 bg-gray-100 px-3 py-2 text-left font-bold text-gray-700 text-[11px] uppercase min-w-[170px]">Colaborador</th>
+                      <th className="border border-gray-300 bg-gray-100 px-2 py-2 text-center font-bold text-gray-700 text-[11px] uppercase w-[120px]">Turno</th>
+                      {days.map((d, i) => {
+                        const fer = getFeriadoForDate(d, feriados);
+                        const domingo = i === 6;
+                        return (
+                          <th key={d} className={`border border-gray-300 px-1 py-1.5 text-center font-semibold min-w-[72px] ${
+                            domingo ? "bg-green-600 text-white" : fer ? "bg-amber-100 text-amber-800" : d === today ? "bg-indigo-100 text-indigo-800" : "bg-gray-100 text-gray-700"}`}>
+                            <div className="text-sm">{DOW_SHORT[i]}</div>
+                            <div className={`text-[10px] font-normal ${domingo ? "text-green-100" : "text-gray-500"}`}>{fmtShort(d)}</div>
+                            {fer && <div className="text-[9px] font-bold truncate max-w-[90px] mx-auto" title={fer.nome}>🎉 {fer.nome}</div>}
+                          </th>
+                        );
+                      })}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {gruposColaborador().map((g) => (
+                      <Fragment key={g.setor}>
+                        <tr>
+                          <td colSpan={days.length + 2} className="bg-gray-900 text-white text-center text-xs font-bold uppercase tracking-wider py-1.5">{g.nome}</td>
+                        </tr>
+                        {g.funcs.map((func) => {
+                          const { turno, salvo } = turnoDe(func.id);
+                          return (
+                            <tr key={func.id}>
+                              <td className="border border-gray-300 bg-gray-50 px-3 py-1.5">
+                                <p className="font-semibold text-gray-800 text-[12px] uppercase truncate max-w-[200px]" title={func.nome}>{func.nome.split(" ").slice(0, 2).join(" ")}</p>
+                              </td>
+                              <td className="border border-gray-300 px-1 py-1 text-center">
+                                <select
+                                  value={turno}
+                                  onChange={(e) => mudarTurnoPadrao(func.id, e.target.value)}
+                                  title={salvo ? "Turno fixo do colaborador" : "Turno ainda não definido — escolha para fixar"}
+                                  className={`w-full text-[11px] font-semibold uppercase text-center bg-transparent rounded px-1 py-1 cursor-pointer hover:bg-gray-50 ${salvo ? "text-gray-700" : "text-gray-400 italic"}`}
+                                >
+                                  {Object.entries(TURNO_FIXO_LABEL).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+                                </select>
+                              </td>
+                              {days.map((d, i) => (
+                                <td key={d} className={`border border-gray-300 p-0 h-9 ${i === 6 ? "bg-green-50" : ""}`}>
+                                  <CelulaDia {...propsCelula(func.id, d)} />
+                                </td>
+                              ))}
+                            </tr>
+                          );
+                        })}
+                      </Fragment>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            {viewMode === "setor" && (
             <div className="hidden sm:block overflow-x-auto">
               <table className="w-full text-xs border-collapse">
                 <thead>
                   <tr className="bg-gray-50 border-b border-gray-100">
-                    <th className="px-3 py-3 text-left font-bold text-gray-600 w-[80px] text-[11px] uppercase tracking-wide">Setor</th>
-                    {days.map((d, i) => (
-                      <th key={d} className={`px-2 py-3 font-semibold min-w-[150px] text-center ${d === today ? "bg-indigo-50 text-indigo-700" : "text-gray-600"}`}>
-                        <div className="text-sm">{DOW_FULL[i]}</div>
-                        <div className="text-[11px] font-normal text-gray-400">{fmtShort(d)}</div>
-                      </th>
-                    ))}
+                    <th className={`px-3 py-3 text-left font-bold text-gray-600 text-[11px] uppercase tracking-wide w-[80px]`}>
+                      Setor
+                    </th>
+                    {days.map((d, i) => {
+                      const fer = getFeriadoForDate(d, feriados);
+                      return (
+                        <th key={d} className={`px-2 py-2.5 font-semibold text-center min-w-[150px] ${
+                          d === today ? "bg-indigo-50 text-indigo-700" :
+                          fer ? "bg-amber-50 text-amber-800" : "text-gray-600"
+                        }`}>
+                          <div className="text-sm">{DOW_FULL[i]}</div>
+                          <div className="text-[11px] font-normal text-gray-400">{fmtShort(d)}</div>
+                          {fer && (
+                            <div className="mt-0.5 inline-flex items-center gap-0.5 bg-amber-200 text-amber-800 rounded-full px-1.5 py-0.5 text-[9px] font-bold leading-none whitespace-nowrap">
+                              🎉 {fer.nome}
+                            </div>
+                          )}
+                        </th>
+                      );
+                    })}
                   </tr>
                 </thead>
                 <tbody>
                   {visibleSetores.map((setor) => (
-                    <tr key={setor} className="border-b border-gray-100 align-top">
-                      <td className="px-3 py-3">
-                        <span className="font-bold text-[11px] text-gray-600 uppercase tracking-wide">{setor}</span>
-                      </td>
-                      {days.map((d) => (
-                        <td key={d} className={`px-1.5 py-1.5 ${d === today ? "bg-indigo-50/30" : ""}`}>
-                          <GridCell setor={setor} date={d} entries={cellMap.get(`${setor}|${d}`) ?? []} onAdd={openAdd} onDelete={handleDelete} />
+                      <tr key={setor} className="border-b border-gray-100 align-top">
+                        <td className="px-3 py-3">
+                          <span className="font-bold text-[11px] text-gray-600 uppercase tracking-wide">{setor}</span>
                         </td>
-                      ))}
-                    </tr>
-                  ))}
+                        {days.map((d) => {
+                          const fer = getFeriadoForDate(d, feriados);
+                          return (
+                            <td key={d} className={`px-1.5 py-1.5 ${d === today ? "bg-indigo-50/30" : fer ? "bg-amber-50/20" : ""}`}>
+                              <GridCell setor={setor} date={d} entries={cellMap.get(`${setor}|${d}`) ?? []} onAdd={openAdd} onDelete={handleDelete} />
+                            </td>
+                          );
+                        })}
+                      </tr>
+                    ))}
                 </tbody>
               </table>
             </div>
+            )}
           </>
         )}
       </Card>
@@ -804,6 +1181,67 @@ function AusenciaTag({ entry, onDelete }: { entry: ScheduleEntry; onDelete: (id:
       <span className="opacity-60 text-[9px]">{AUSENCIA_LABEL[entry.turno] ?? entry.turno}</span>
       <button onClick={() => onDelete(entry.id)} className="opacity-40 hover:opacity-100 transition-opacity print:hidden">
         <X size={9} />
+      </button>
+    </div>
+  );
+}
+
+// ── CelulaDia (grade por colaborador) ─────────────────────────────────────────
+// Célula inteira clicável: em branco = trabalha no turno fixo; "F" vermelho = folga.
+
+const TURNO_FIXO_LABEL: Record<string, string> = { ALMOCO: "Almoço", JANTAR: "Jantar", INTEGRAL: "Dia inteiro" };
+const TURNO_CURTO: Record<string, string> = { ALMOCO: "Alm", JANTAR: "Jan", INTEGRAL: "Int" };
+
+interface CelulaDiaProps {
+  estado: "trabalho" | "folga" | "aus" | "vazio";
+  entries: ScheduleEntry[];
+  turnoFixo: string;
+  setorGrupo: string | null;
+  onClick: () => void;
+  onRemover: (e: ScheduleEntry[]) => void;
+  onMais: () => void;
+}
+
+function CelulaDia({ estado, entries, turnoFixo, setorGrupo, onClick, onRemover, onMais }: CelulaDiaProps) {
+  const trabalho = entries.filter((e) => !TURNOS_AUSENCIA.has(e.turno));
+  // mostra o turno/setor só quando foge do padrão da linha
+  const turnos = [...new Set(trabalho.map((e) => e.turno))];
+  const ehPadrao = (turnos.length === 1 && turnos[0] === turnoFixo) ||
+    (turnoFixo === "INTEGRAL" && turnos.length === 2 && turnos.includes("ALMOCO") && turnos.includes("JANTAR"));
+  const setores = [...new Set(trabalho.map((e) => e.setor))].filter((s) => s !== setorGrupo);
+  const extra = [ehPadrao ? "" : turnos.map((t) => TURNO_CURTO[t] ?? t).join("+"), setores.map((s) => SETOR_SHORT[s] ?? s).join("/")]
+    .filter(Boolean).join(" · ");
+  const aus = entries.filter((e) => TURNOS_AUSENCIA.has(e.turno) && e.turno !== "FOLGA");
+  const ausTipo = aus[0]?.turno;
+
+  return (
+    <div className="group relative w-full h-full min-h-[36px]">
+      {estado === "aus" ? (
+        <div className={`w-full h-full min-h-[36px] flex items-center justify-center gap-1 text-[10px] font-semibold ${AUSENCIA_STYLE[ausTipo] ?? "bg-gray-100 text-gray-600"}`}>
+          {AUSENCIA_LABEL[ausTipo] ?? ausTipo}
+          <button onClick={() => onRemover(aus)} title="Remover" className="opacity-50 hover:opacity-100 print:hidden"><X size={10} /></button>
+        </div>
+      ) : (
+        <button
+          type="button"
+          onClick={onClick}
+          title={estado === "folga" ? "Folga — clique para voltar a trabalhar"
+            : estado === "trabalho" ? "Trabalha — clique para marcar folga"
+            : "Sem lançamento — clique para marcar folga (os outros dias em branco da semana viram trabalho)"}
+          className={`w-full h-full min-h-[36px] flex flex-col items-center justify-center transition-colors ${
+            estado === "folga" ? "bg-red-300 text-red-900 hover:bg-red-400"
+              : estado === "trabalho" ? "hover:bg-red-50"
+              : "bg-[repeating-linear-gradient(45deg,#f9fafb,#f9fafb_4px,#f3f4f6_4px,#f3f4f6_8px)] hover:bg-red-50"}`}
+        >
+          {estado === "folga" && <span className="text-sm font-semibold">F</span>}
+          {estado === "trabalho" && extra && <span className="text-[10px] text-gray-500">{extra}</span>}
+        </button>
+      )}
+      <button
+        type="button" onClick={onMais} title="Férias, atestado, outro turno ou setor…"
+        className="absolute top-0.5 right-0.5 hidden group-hover:flex items-center justify-center w-4 h-4 rounded bg-white/90 border border-gray-200 text-gray-400 hover:text-indigo-600 print:hidden"
+      >
+        <Plus size={10} />
       </button>
     </div>
   );

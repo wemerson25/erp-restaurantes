@@ -1,3 +1,5 @@
+import { prisma } from "@/lib/prisma";
+
 export const TOLERANCE_MINUTES = 10;
 
 // Deck SteakHouse daily load: 7h20min every day
@@ -49,6 +51,82 @@ export function detectOcorrencia(
   const carga = getCargaDiaria(restauranteNome, date);
   if (horasTrabalhadas > 0 && horasTrabalhadas < carga - 1) return "SAIDA_ANTECIPADA";
   return "NORMAL";
+}
+
+export type HorarioDoDia = {
+  cargaHoras: number;
+  entrada1?: string | null;
+  saida1?: string | null;
+  entrada2?: string | null;
+  saida2?: string | null;
+  entrada3?: string | null;
+  saida3?: string | null;
+};
+
+/**
+ * Busca a jornada prevista do colaborador pro dia, a partir do cadastro real
+ * de Horário de Trabalho. Se o colaborador ainda não tem horário cadastrado,
+ * cai no heurístico antigo (getCargaDiaria) pra não quebrar quem não foi migrado.
+ */
+export async function getHorarioDoDia(funcionarioId: string, data: Date): Promise<HorarioDoDia> {
+  const diaSemana = data.getUTCDay();
+
+  const funcionario = await prisma.funcionario.findUnique({
+    where: { id: funcionarioId },
+    select: { horarioTrabalhoId: true, restaurante: { select: { nome: true } } },
+  });
+
+  if (funcionario?.horarioTrabalhoId) {
+    const dia = await prisma.horarioTrabalhoDia.findUnique({
+      where: { horarioId_diaSemana: { horarioId: funcionario.horarioTrabalhoId, diaSemana } },
+    });
+    if (dia) {
+      return {
+        cargaHoras: dia.cargaMinutos / 60,
+        entrada1: dia.entrada1, saida1: dia.saida1,
+        entrada2: dia.entrada2, saida2: dia.saida2,
+        entrada3: dia.entrada3, saida3: dia.saida3,
+      };
+    }
+  }
+
+  const restauranteNome = funcionario?.restaurante?.nome ?? "";
+  return { cargaHoras: getCargaDiaria(restauranteNome, data) };
+}
+
+type HorarioTrabalhoDiaRow = {
+  horarioId: string;
+  diaSemana: number;
+  entrada1: string | null; saida1: string | null;
+  entrada2: string | null; saida2: string | null;
+  entrada3: string | null; saida3: string | null;
+  cargaMinutos: number;
+};
+
+/**
+ * Cria um resolvedor de HorarioDoDia a partir de uma lista de HorarioTrabalhoDia já
+ * carregada — evita 1 query por registro em rotas de importação em lote (Excel/AFD).
+ */
+export function criarResolvedorHorario(horarioDias: HorarioTrabalhoDiaRow[]) {
+  const map = new Map(horarioDias.map((d) => [`${d.horarioId}|${d.diaSemana}`, d]));
+
+  return function resolverHorario(
+    funcionario: { horarioTrabalhoId: string | null; restaurante: { nome: string } },
+    dataDate: Date,
+  ): HorarioDoDia {
+    if (funcionario.horarioTrabalhoId) {
+      const dia = map.get(`${funcionario.horarioTrabalhoId}|${dataDate.getUTCDay()}`);
+      if (dia) {
+        return {
+          cargaHoras: dia.cargaMinutos / 60,
+          entrada1: dia.entrada1, saida1: dia.saida1,
+          entrada2: dia.entrada2, saida2: dia.saida2,
+          entrada3: dia.entrada3, saida3: dia.saida3,
+        };
+      }
+    }
+    return { cargaHoras: getCargaDiaria(funcionario.restaurante.nome, dataDate) };
+  };
 }
 
 // Sum work blocks from a sorted punch array — handles midnight crossing

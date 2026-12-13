@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getSession } from "@/lib/auth";
 import { getCargaDiaria } from "@/lib/schedule";
+import { ensureFeriasColumns } from "@/lib/ferias-setup";
 import ExcelJS from "exceljs";
 
 // ─── helpers ────────────────────────────────────────────────────────────────
@@ -71,6 +72,7 @@ function setThinBorder(cell: ExcelJS.Cell) {
 export async function GET(req: NextRequest) {
   const session = await getSession();
   if (!session) return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
+  await ensureFeriasColumns();
 
   const { searchParams } = new URL(req.url);
   const funcionarioId = searchParams.get("funcionarioId");

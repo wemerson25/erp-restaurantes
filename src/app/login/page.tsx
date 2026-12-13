@@ -29,7 +29,10 @@ export default function LoginPage() {
         setError(data.error ?? "Erro ao fazer login");
         return;
       }
-      router.push("/");
+      const data = await res.json();
+      const role = data.user?.role ?? "";
+      const comprasOnly = role === "COMPRAS" || role === "ESTOQUE";
+      router.push(comprasOnly ? "/compras" : "/");
     } catch {
       setError("Erro de conexão. Tente novamente.");
     } finally {
@@ -70,14 +73,14 @@ export default function LoginPage() {
 
             <form onSubmit={handleSubmit} className="space-y-5">
               <div>
-                <label className="block text-sm font-medium text-white/90 mb-1.5">E-mail</label>
+                <label className="block text-sm font-medium text-white/90 mb-1.5">E-mail ou login</label>
                 <input
-                  type="email"
-                  placeholder="seu@email.com"
+                  type="text"
+                  placeholder="seu@email.com ou login"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   required
-                  autoComplete="email"
+                  autoComplete="username"
                   className="flex h-10 w-full rounded-lg border border-white/30 bg-white/10 px-3 py-1 text-sm text-white placeholder:text-white/40 focus:outline-none focus:ring-2 focus:ring-white/50 focus:border-transparent transition-colors"
                 />
               </div>
@@ -122,9 +125,22 @@ export default function LoginPage() {
             <p className="mt-6 text-center text-xs text-white/40">
               Problemas de acesso? Contate o administrador.
             </p>
+            <a href="/portal/login" className="mt-2 block text-center text-xs text-white/60 hover:text-white underline">
+              É colaborador? Acesse seu portal
+            </a>
           </div>
         </div>
       </div>
+
+      {loading && (
+        <div className="fixed inset-0 z-50 flex flex-col items-center justify-center gap-4 bg-black/50 backdrop-blur-sm">
+          <Loader2 size={36} className="animate-spin text-white" />
+          <div className="text-center px-6">
+            <p className="text-white font-semibold">Entrando no sistema...</p>
+            <p className="text-white/60 text-sm mt-1">Isso pode levar alguns segundos.</p>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

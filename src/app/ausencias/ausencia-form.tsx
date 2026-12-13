@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
-import { Loader2 } from "lucide-react";
+import { Loader2, Paperclip, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
@@ -37,6 +37,9 @@ export function AusenciaForm({ ausencia, onSuccess, onCancel }: Props) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [diasCalculados, setDiasCalculados] = useState(0);
+  const [novoArquivo, setNovoArquivo] = useState<string | null>(null);
+  const [novoArquivoNome, setNovoArquivoNome] = useState("");
+  const [removerAnexo, setRemoverAnexo] = useState(false);
 
   const [form, setForm] = useState({
     funcionarioId: "",
@@ -86,6 +89,29 @@ export function AusenciaForm({ ausencia, onSuccess, onCancel }: Props) {
     setForm(prev => ({ ...prev, [field]: value }));
   }
 
+  function handleFile(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (file.size > 5 * 1024 * 1024) {
+      setError("Arquivo muito grande. Máximo: 5MB");
+      e.target.value = "";
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const base64 = (reader.result as string).split(",")[1];
+      setNovoArquivo(JSON.stringify({ nome: file.name, tipo: file.type, dados: base64 }));
+      setNovoArquivoNome(file.name);
+      setRemoverAnexo(false);
+    };
+    reader.readAsDataURL(file);
+  }
+
+  function clearFile() {
+    setNovoArquivo(null);
+    setNovoArquivoNome("");
+  }
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError("");
@@ -98,10 +124,13 @@ export function AusenciaForm({ ausencia, onSuccess, onCancel }: Props) {
     try {
       const url = ausencia ? `/api/ausencias/${ausencia.id}` : "/api/ausencias";
       const method = ausencia ? "PUT" : "POST";
+      const body: Record<string, unknown> = { ...form };
+      if (novoArquivo) body.anexo = novoArquivo;
+      else if (removerAnexo) body.anexo = "REMOVER";
       const res = await fetch(url, {
         method,
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(form),
+        body: JSON.stringify(body),
       });
       if (!res.ok) {
         const d = await res.json();
@@ -119,6 +148,8 @@ export function AusenciaForm({ ausencia, onSuccess, onCancel }: Props) {
   const Label = ({ children }: { children: React.ReactNode }) => (
     <label className="block text-xs font-medium text-gray-600 mb-1">{children}</label>
   );
+
+  const jaTemAnexo = ausencia?.temAnexo === true && !removerAnexo && !novoArquivo;
 
   return (
     <form onSubmit={handleSubmit} className="p-6 space-y-4">
@@ -177,6 +208,50 @@ export function AusenciaForm({ ausencia, onSuccess, onCancel }: Props) {
           rows={2}
           placeholder="Detalhes adicionais..."
         />
+      </div>
+
+      {/* Anexo */}
+      <div>
+        <Label>Anexo (atestado, documento)</Label>
+        {jaTemAnexo ? (
+          <div className="flex items-center gap-2 p-2.5 border border-green-200 bg-green-50 rounded-lg">
+            <Paperclip size={14} className="text-green-600 shrink-0" />
+            <a
+              href={`/api/ausencias/${ausencia.id}/anexo`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-sm text-green-700 font-medium flex-1 truncate hover:underline"
+            >
+              Ver arquivo anexado
+            </a>
+            <button
+              type="button"
+              onClick={() => setRemoverAnexo(true)}
+              className="text-red-500 hover:text-red-700 p-0.5 rounded"
+            >
+              <X size={14} />
+            </button>
+          </div>
+        ) : novoArquivo ? (
+          <div className="flex items-center gap-2 p-2.5 border border-blue-200 bg-blue-50 rounded-lg">
+            <Paperclip size={14} className="text-blue-600 shrink-0" />
+            <span className="text-sm text-blue-700 font-medium flex-1 truncate">{novoArquivoNome}</span>
+            <button type="button" onClick={clearFile} className="text-red-500 hover:text-red-700 p-0.5 rounded">
+              <X size={14} />
+            </button>
+          </div>
+        ) : (
+          <label className="flex items-center gap-2 p-2.5 border border-dashed border-gray-300 rounded-lg cursor-pointer hover:border-gray-400 hover:bg-gray-50 transition-colors">
+            <Paperclip size={14} className="text-gray-400 shrink-0" />
+            <span className="text-sm text-gray-500">Clique para anexar (PDF, imagem — máx. 5MB)</span>
+            <input
+              type="file"
+              accept="image/*,.pdf,.doc,.docx"
+              className="hidden"
+              onChange={handleFile}
+            />
+          </label>
+        )}
       </div>
 
       <div>

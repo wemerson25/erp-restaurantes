@@ -1,10 +1,18 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getSession } from "@/lib/auth";
+import { registrarAuditoria } from "@/lib/audit";
+
+async function ensureAnexoColumn() {
+  try {
+    await prisma.$executeRawUnsafe(`ALTER TABLE "Ausencia" ADD COLUMN anexo TEXT`);
+  } catch { /* column already exists */ }
+}
 
 export async function GET(req: NextRequest) {
   const session = await getSession();
   if (!session) return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
+  await ensureAnexoColumn();
 
   const { searchParams } = new URL(req.url);
   const status = searchParams.get("status");
@@ -31,12 +39,22 @@ export async function GET(req: NextRequest) {
     orderBy: { dataInicio: "desc" },
   });
 
-  return NextResponse.json(ausencias);
+  const ids = ausencias.map(() => "?").join(",");
+  let temAnexoSet = new Set<string>();
+  if (ausencias.length > 0) {
+    const rows = await prisma.$queryRawUnsafe<{ id: string }[]>(
+      `SELECT id FROM "Ausencia" WHERE id IN (${ids}) AND anexo IS NOT NULL AND anexo != ''`,
+      ...ausencias.map(a => a.id)
+    );
+    temAnexoSet = new Set(rows.map(r => r.id));
+  }
+  return NextResponse.json(ausencias.map(a => ({ ...a, temAnexo: temAnexoSet.has(a.id) })));
 }
 
 export async function POST(req: NextRequest) {
   const session = await getSession();
   if (!session) return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
+  await ensureAnexoColumn();
 
   try {
     const data = await req.json();
@@ -77,7 +95,19 @@ export async function POST(req: NextRequest) {
       },
     });
 
-    return NextResponse.json(ausencia, { status: 201 });
+    if (data.anexo) {
+      await prisma.$executeRawUnsafe(`UPDATE "Ausencia" SET anexo=? WHERE id=?`, data.anexo, ausencia.id);
+    }
+
+    const TIPOS_AFASTAMENTO = ["ATESTADO_MEDICO", "ATESTADO_ACOMPANHANTE", "LICENCA_MEDICA", "LICENCA_MATERNIDADE", "LICENCA_PATERNIDADE"];
+    if (TIPOS_AFASTAMENTO.includes(data.tipo)) {
+      await prisma.registroPonto.deleteMany({
+        where: { funcionarioId: data.funcionarioId, data: { gte: dataInicio, lte: dataFim } },
+      });
+    }
+
+    await registrarAuditoria({ usuario: session.name, funcionarioId: ausencia.funcionarioId, entidade: "Ausencia", entidadeId: ausencia.id, acao: "CRIAR", resumo: `${ausencia.tipo} ${ausencia.dataInicio.toISOString().slice(0, 10)} a ${ausencia.dataFim.toISOString().slice(0, 10)}` });
+    return NextResponse.json({ ...ausencia, temAnexo: !!data.anexo }, { status: 201 });
   } catch (e: unknown) {
     const msg = e instanceof Error ? e.message : "Erro interno";
     console.error("[POST /api/ausencias]", e);

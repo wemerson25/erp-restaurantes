@@ -8,7 +8,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   await ensureComprasTables();
   const { id } = await params;
   const body = await req.json();
-  const { status, observacoes, responsavelId, responsavelNome } = body;
+  const { status, observacoes, responsavelId, responsavelNome, prazo } = body;
 
   const updates: string[] = [];
   const values: unknown[] = [];
@@ -17,6 +17,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   if (observacoes !== undefined) { updates.push('"observacoes"=?'); values.push(observacoes); }
   if (responsavelId !== undefined) { updates.push('"responsavelId"=?'); values.push(responsavelId); }
   if (responsavelNome !== undefined) { updates.push('"responsavelNome"=?'); values.push(responsavelNome); }
+  if (prazo !== undefined) { updates.push('"prazo"=?'); values.push(prazo); }
   updates.push('"updatedAt"=CURRENT_TIMESTAMP');
 
   if (updates.length === 1) return NextResponse.json({ error: "Nada a atualizar" }, { status: 400 });
@@ -28,22 +29,25 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
 
   if (responsavelId && responsavelNome) {
     const [respRows, reqRows] = await Promise.all([
-      prisma.$queryRawUnsafe<{ telefone: string }[]>(
-        `SELECT telefone FROM "Responsavel" WHERE id=? AND ativo=1`, responsavelId,
+      prisma.$queryRawUnsafe<{ telefone: string; login: string | null; senha: string | null }[]>(
+        `SELECT telefone, login, senha FROM "Responsavel" WHERE id=? AND ativo=1`, responsavelId,
       ),
-      prisma.$queryRawUnsafe<{ titulo: string; urgencia: string; createdAt: string; updatedAt: string }[]>(
-        `SELECT titulo, urgencia, createdAt, updatedAt FROM "RequisicaoCompra" WHERE id=?`, id,
+      prisma.$queryRawUnsafe<{ titulo: string; urgencia: string; prazo: string | null; createdAt: string; updatedAt: string }[]>(
+        `SELECT titulo, urgencia, prazo, createdAt, updatedAt FROM "RequisicaoCompra" WHERE id=?`, id,
       ),
     ]);
-    const telefone = respRows[0]?.telefone;
+    const resp = respRows[0];
     const req_ = reqRows[0];
-    if (telefone && req_) {
+    if (resp?.telefone && req_) {
       const r = await sendWhatsAppText(
-        telefone,
+        resp.telefone,
         buildWhatsappMsg({
           nome: responsavelNome, titulo: req_.titulo,
           urgencia: req_.urgencia, tipo: "compra",
           createdAt: req_.createdAt, updatedAt: req_.updatedAt,
+          prazo: req_.prazo,
+          login: resp.login,
+          senha: resp.senha,
         }),
       );
       if (r.ok) {

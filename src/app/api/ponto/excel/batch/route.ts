@@ -2,7 +2,10 @@ import { NextRequest, NextResponse } from "next/server";
 import { randomUUID } from "crypto";
 import { prisma } from "@/lib/prisma";
 import { getSession } from "@/lib/auth";
-import { detectOcorrencia, calcHoursFromPunches, getCargaDiaria } from "@/lib/schedule";
+import { detectOcorrencia, criarResolvedorHorario } from "@/lib/schedule";
+import { calcularDiaPonto } from "@/lib/ponto-calculo";
+import { criarVerificadorFeriadoLegal } from "@/lib/feriados";
+import { ensurePontoColumns } from "@/lib/ponto-setup";
 import { normalizeName, groupConsecutiveDates, type ParsedRecord } from "@/lib/parse-excel-ponto";
 
 export const maxDuration = 60;
@@ -30,6 +33,14 @@ type PontoPayload = {
   saida: Date | null;
   horasTrabalhadas: number;
   horasExtras: number;
+  horasNormais: number;
+  horasFaltas: number;
+  horasNoturnas: number;
+  horasExtraNoturnas: number;
+  carga: number | null;
+  dsr: number | null;
+  ajuste: number | null;
+  origemImportacao: string | null;
   ocorrencia: string;
 };
 
@@ -37,6 +48,7 @@ export async function POST(req: NextRequest) {
   try {
     const session = await getSession();
     if (!session) return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
+    await ensurePontoColumns();
 
     const body = await req.json();
     const records: ParsedRecord[] = body?.records ?? [];
@@ -45,10 +57,16 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ imported: 0, updated: 0, total: 0, unmatched: [], errors: [] });
     }
 
-    const funcionarios = await prisma.funcionario.findMany({
-      select: { id: true, nome: true, restaurante: { select: { nome: true } } },
-    });
+    const [funcionarios, feriados, horarioDias] = await Promise.all([
+      prisma.funcionario.findMany({
+        select: { id: true, nome: true, horarioTrabalhoId: true, restaurante: { select: { nome: true } } },
+      }),
+      prisma.feriado.findMany(),
+      prisma.horarioTrabalhoDia.findMany(),
+    ]);
     const byName = new Map(funcionarios.map((f) => [normalizeName(f.nome), f]));
+    const ehFeriado = criarVerificadorFeriadoLegal(feriados);
+    const resolverHorario = criarResolvedorHorario(horarioDias);
 
     function resolveFuncionario(nome: string) {
       const norm = normalizeName(nome);
@@ -73,10 +91,20 @@ export async function POST(req: NextRequest) {
       const dataDate = new Date(`${rec.dateStr}T00:00:00`);
 
       if (rec.tipo === "FOLGA" || rec.tipo === "FALTA") {
+        const horario = resolverHorario(funcionario, dataDate);
+        const resultado = calcularDiaPonto(
+          { entrada: null, saida1: null, entrada2: null, saidaAlmoco: null, retornoAlmoco: null, saida: null },
+          horario,
+          { isFolga: rec.tipo === "FOLGA", isFeriado: ehFeriado(dataDate), isAtestado: false },
+        );
         payloads.push({
           funcionarioId: funcionario.id, data: dataDate,
           entrada: null, saida1: null, entrada2: null, saidaAlmoco: null, retornoAlmoco: null, saida: null,
-          horasTrabalhadas: 0, horasExtras: 0, ocorrencia: rec.tipo,
+          horasTrabalhadas: 0, horasExtras: resultado.horasExtras,
+          horasNormais: resultado.horasNormais, horasFaltas: resultado.horasFaltas,
+          horasNoturnas: 0, horasExtraNoturnas: 0,
+          carga: null, dsr: null, ajuste: null, origemImportacao: null,
+          ocorrencia: rec.tipo,
         });
         continue;
       }
@@ -101,14 +129,56 @@ export async function POST(req: NextRequest) {
         saidaAlmoco = f.saidaAlmoco; retornoAlmoco = f.retornoAlmoco; saida = f.saida;
       }
 
-      const punches = [entrada, saida1, entrada2, saidaAlmoco, retornoAlmoco, saida]
-        .filter((d): d is Date => d instanceof Date && !isNaN(d.getTime()));
-      const horasTrabalhadas = calcHoursFromPunches(punches);
-      const carga = getCargaDiaria(funcionario.restaurante.nome, dataDate);
-      const horasExtras = Math.max(0, Math.round((horasTrabalhadas - carga) * 100) / 100);
-      const ocorrencia = detectOcorrencia(entrada ?? undefined, dataDate, horasTrabalhadas, funcionario.restaurante.nome);
+      if (rec.computado) {
+        // Relatório já vem com os valores prontos do relógio (ex.: Secullum) — só armazena, sem recalcular.
+        const c = rec.computado;
+        const pares: [Date | null, Date | null][] = [[entrada, saida1], [entrada2, saidaAlmoco], [retornoAlmoco, saida]];
+        let horasTrabalhadas = 0;
+        for (const [a, b] of pares) {
+          if (!a || !b) continue;
+          let diff = b.getTime() - a.getTime();
+          if (diff < 0) diff += 24 * 3_600_000;
+          horasTrabalhadas += diff / 3_600_000;
+        }
+        // Os valores de hora/extra vêm prontos do relógio, mas a classificação de atraso/saída
+        // antecipada ainda é derivada aqui (não afeta os valores já calculados, só o rótulo).
+        // Usa a batida mais cedo entre os 6 campos — em dias de escala curta (1-2 períodos) a
+        // primeira batida real pode não estar no campo "entrada" (ex.: ENT.1 fica vazio e o
+        // período do dia começa em entrada2/saidaAlmoco).
+        const candidatosBatida = [entrada, saida1, entrada2, saidaAlmoco, retornoAlmoco, saida].filter((d): d is Date => d != null);
+        const primeiraBatida = candidatosBatida.length ? candidatosBatida.reduce((a, b) => (a < b ? a : b)) : null;
+        const ocorrencia = horasTrabalhadas > 0 && primeiraBatida
+          ? detectOcorrencia(primeiraBatida, dataDate, horasTrabalhadas, funcionario.restaurante.nome)
+          : (c.faltas ?? 0) > 0 ? "FALTA" : "NORMAL";
 
-      payloads.push({ funcionarioId: funcionario.id, data: dataDate, entrada, saida1, entrada2, saidaAlmoco, retornoAlmoco, saida, horasTrabalhadas, horasExtras, ocorrencia });
+        payloads.push({
+          funcionarioId: funcionario.id, data: dataDate, entrada, saida1, entrada2, saidaAlmoco, retornoAlmoco, saida,
+          horasTrabalhadas: Math.round(horasTrabalhadas * 100) / 100,
+          horasExtras: c.extras ?? 0, horasNormais: c.normais ?? 0, horasFaltas: c.faltas ?? 0,
+          horasNoturnas: c.not ?? 0, horasExtraNoturnas: c.exnot ?? 0,
+          carga: c.carga, dsr: c.dsr, ajuste: c.ajuste, origemImportacao: "SECULLUM",
+          ocorrencia,
+        });
+        continue;
+      }
+
+      const horario = resolverHorario(funcionario, dataDate);
+      const isFeriado = ehFeriado(dataDate);
+      const resultado = calcularDiaPonto(
+        { entrada, saida1, entrada2, saidaAlmoco, retornoAlmoco, saida },
+        horario,
+        { isFolga: false, isFeriado, isAtestado: false },
+      );
+      const ocorrencia = detectOcorrencia(entrada ?? undefined, dataDate, resultado.horasTrabalhadas, funcionario.restaurante.nome);
+
+      payloads.push({
+        funcionarioId: funcionario.id, data: dataDate, entrada, saida1, entrada2, saidaAlmoco, retornoAlmoco, saida,
+        horasTrabalhadas: resultado.horasTrabalhadas, horasExtras: resultado.horasExtras,
+        horasNormais: resultado.horasNormais, horasFaltas: resultado.horasFaltas,
+        horasNoturnas: resultado.horasNoturnas, horasExtraNoturnas: resultado.horasExtraNoturnas,
+        carga: null, dsr: null, ajuste: null, origemImportacao: null,
+        ocorrencia,
+      });
     }
 
     let imported = 0;
@@ -130,12 +200,12 @@ export async function POST(req: NextRequest) {
 
       // Bulk upsert via INSERT OR REPLACE — single round-trip per 100-row batch
       // Uses existing id for updates (replace in-place) and new UUID for creates
-      const COLS = `id,"funcionarioId",data,entrada,saida1,entrada2,"saidaAlmoco","retornoAlmoco",saida,"horasTrabalhadas","horasExtras",ocorrencia,"createdAt","updatedAt"`;
+      const COLS = `id,"funcionarioId",data,entrada,saida1,entrada2,"saidaAlmoco","retornoAlmoco",saida,"horasTrabalhadas","horasExtras","horasNormais","horasFaltas","horasNoturnas","horasExtraNoturnas",carga,dsr,ajuste,"origemImportacao",ocorrencia,"createdAt","updatedAt"`;
       const BULK = 100;
       const now = new Date().toISOString();
       for (let i = 0; i < payloads.length; i += BULK) {
         const batch = payloads.slice(i, i + BULK);
-        const placeholders = batch.map(() => "(?,?,?,?,?,?,?,?,?,?,?,?,?,?)").join(",");
+        const placeholders = batch.map(() => "(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)").join(",");
         const params = batch.flatMap(p => {
           const existingId = existingMap.get(`${p.funcionarioId}|${p.data.toISOString()}`);
           return [
@@ -143,7 +213,9 @@ export async function POST(req: NextRequest) {
             p.entrada?.toISOString() ?? null, p.saida1?.toISOString() ?? null,
             p.entrada2?.toISOString() ?? null, p.saidaAlmoco?.toISOString() ?? null,
             p.retornoAlmoco?.toISOString() ?? null, p.saida?.toISOString() ?? null,
-            p.horasTrabalhadas, p.horasExtras, p.ocorrencia, now, now,
+            p.horasTrabalhadas, p.horasExtras, p.horasNormais, p.horasFaltas, p.horasNoturnas, p.horasExtraNoturnas,
+            p.carga, p.dsr, p.ajuste, p.origemImportacao,
+            p.ocorrencia, now, now,
           ];
         });
         try {
@@ -170,6 +242,9 @@ export async function POST(req: NextRequest) {
       try {
         await prisma.ausencia.deleteMany({
           where: { funcionarioId, tipo: "ATESTADO_MEDICO", dataInicio: { lte: rangeEnd }, dataFim: { gte: rangeStart } },
+        });
+        await prisma.registroPonto.deleteMany({
+          where: { funcionarioId, data: { gte: rangeStart, lte: rangeEnd } },
         });
         const spans = groupConsecutiveDates(sortedDates);
         for (const span of spans) {

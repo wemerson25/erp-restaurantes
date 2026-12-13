@@ -8,6 +8,14 @@ const DEFAULT_EVENTS = [
   { evento: "FOLGA_USADA", ativo: 1, incluiColaborador: 1, gestorIds: "[]" },
   { evento: "ADMISSAO",    ativo: 1, incluiColaborador: 0, gestorIds: "[]" },
   { evento: "DEMISSAO",    ativo: 1, incluiColaborador: 0, gestorIds: "[]" },
+  { evento: "TRANSFERENCIA", ativo: 1, incluiColaborador: 0, gestorIds: "[]" },
+  { evento: "MUDANCA_CONTRATO", ativo: 1, incluiColaborador: 0, gestorIds: "[]" },
+  { evento: "FERIAS_AGENDADA", ativo: 1, incluiColaborador: 0, gestorIds: "[]" },
+  { evento: "FERIAS_LEMBRETE_AVISO", ativo: 1, incluiColaborador: 0, gestorIds: "[]" },
+  { evento: "FERIAS_LEMBRETE_PAGAMENTO", ativo: 1, incluiColaborador: 0, gestorIds: "[]" },
+  { evento: "PERIODO_EXPERIENCIA", ativo: 1, incluiColaborador: 0, gestorIds: "[]" },
+  { evento: "ASO_VENCENDO", ativo: 1, incluiColaborador: 0, gestorIds: "[]" },
+  { evento: "BANCO_HORAS_VENCENDO", ativo: 1, incluiColaborador: 0, gestorIds: "[]" },
 ];
 
 export async function ensureNotificacaoConfigTable() {

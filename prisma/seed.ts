@@ -6,17 +6,8 @@ const adapter = new PrismaBetterSqlite3({ url: "file:dev.db" });
 const prisma = new PrismaClient({ adapter } as never);
 
 async function main() {
-  const adminPw = await bcrypt.hash("admin123", 10);
-  await prisma.user.upsert({
-    where: { email: "admin@restaurantes.com" },
-    update: {},
-    create: {
-      name: "Administrador",
-      email: "admin@restaurantes.com",
-      password: adminPw,
-      role: "ADMIN",
-    },
-  });
+  // Remove legacy admin if it still exists
+  await prisma.user.deleteMany({ where: { email: "admin@restaurantes.com" } });
 
   const r1 = await prisma.restaurante.upsert({
     where: { cnpj: "12.345.678/0001-01" },
@@ -145,7 +136,6 @@ async function main() {
   }
 
   console.log("✅ Seed concluído com sucesso!");
-  console.log("Login: admin@restaurantes.com | Senha: admin123");
 }
 
 main().catch(console.error).finally(() => prisma.$disconnect());

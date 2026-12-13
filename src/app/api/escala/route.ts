@@ -23,7 +23,7 @@ export async function GET(req: NextRequest) {
     fim.setUTCDate(fim.getUTCDate() + 6);
     fim.setUTCHours(23, 59, 59, 999);
 
-    const [schedules, ferias, ausencias, funcionarios, requisitos, funcSetores] = await Promise.all([
+    const [schedules, ferias, ausencias, funcionarios, requisitos, funcSetores, turnosPadrao] = await Promise.all([
       prisma.schedule.findMany({
         where: { restauranteId, data: { gte: inicio, lte: fim } },
         include: { funcionario: { select: { id: true, nome: true, status: true } } },
@@ -57,6 +57,10 @@ export async function GET(req: NextRequest) {
         where: { funcionario: { restauranteId } },
         select: { funcionarioId: true, setor: true },
       }),
+      prisma.$queryRawUnsafe<{ funcionarioId: string; turno: string }[]>(
+        `SELECT t.funcionarioId, t.turno FROM "FuncionarioTurnoPadrao" t JOIN "Funcionario" f ON f.id = t.funcionarioId WHERE f.restauranteId = ?`,
+        restauranteId,
+      ),
     ]);
 
     const scheduleEntries = schedules.map((s) => ({
@@ -86,6 +90,7 @@ export async function GET(req: NextRequest) {
       funcionarios,
       requisitos,
       funcionarioSetores: funcSetores,
+      turnosPadrao: Object.fromEntries(turnosPadrao.map((t) => [t.funcionarioId, t.turno])),
       semanaInicio,
       semanaFim: fim.toISOString().slice(0, 10),
     });
